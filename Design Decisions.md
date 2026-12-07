@@ -48,3 +48,23 @@ If the shopkeeper tells us how much is left, that replaces our estimate.
 
 - Slower/faster sales: 20%
 - Delivery time: 2 days, as in decision 1
+
+## 3. Separate logs for building and for live calls
+
+**Decided:** 7 December 2026
+
+| | Build log | Live log |
+|---|---|---|
+| **File** | `logs/build.log` | `logs/live.log` |
+| **What goes in** | Data loading, checks and calculations | What happens on calls, plus errors and crashes |
+| **Used for** | Finding problems while we build | Following calls and finding problems when the agent is live |
+| **Format** | Plain text | One JSON record per line, with a call ID |
+
+When the agent is live, the build log keeps only warnings and errors. Build messages never go into the live log.
+
+**Why:** building needs a lot of detail, but that detail would bury the important events on a live call. The call ID lets us pull out everything that happened on one call.
+
+**Starting values (can be changed)**
+
+- Live log: a new file each day, with 30 days of older files kept
+- Build log: a new file after about 2 MB, with the last 3 older files kept

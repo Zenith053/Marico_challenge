@@ -14,3 +14,6 @@ DELIVERY_DAYS = 2
 
 # Real sales could be this much slower or faster than the monthly average. Our assumption.
 SALES_MARGIN = 0.20
+
+# build.log and live.log go here. See logs.py.
+LOG_DIR = PROJECT_DIR / "logs"

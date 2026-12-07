@@ -14,7 +14,9 @@ from pathlib import Path
 
 import openpyxl
 
-from sales_brain import settings
+from sales_brain import logs, settings
+
+log = logs.build.getChild("data")
 
 
 class DataError(Exception):
@@ -225,6 +227,7 @@ README_COUNTS = {
 
 def load(path: Path = settings.DATA_FILE, today: date = settings.TODAY) -> Data:
     """Read and check the workbook. Raises DataError listing every serious problem."""
+    log.info("Loading %s", path)
     workbook = openpyxl.load_workbook(path, data_only=True)
     errors: list[str] = []
     sheets = {name: _read_sheet(workbook, name, errors) for name in COLUMNS}
@@ -233,7 +236,12 @@ def load(path: Path = settings.DATA_FILE, today: date = settings.TODAY) -> Data:
     _check_links(sheets, errors)
     _stop_if(errors)
 
+    for name, rows in sheets.items():
+        log.debug("%s: %d rows", name, len(rows))
     warnings = _find_warnings(workbook, sheets, today)
+    for warning in warnings:
+        log.warning("%s", warning)
+    log.info("Loaded and checked the workbook, with %d warnings", len(warnings))
     return _build(sheets, warnings)
 
 
@@ -435,9 +443,11 @@ def _build(sheets: dict, warnings: list[str]) -> Data:
 
 
 def main() -> int:
+    logs.start()
     try:
         data = load()
     except (DataError, OSError) as problem:
+        log.error("%s", problem)
         print(problem, file=sys.stderr)
         return 1
 

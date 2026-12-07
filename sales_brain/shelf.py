@@ -14,8 +14,10 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from enum import Enum
 
-from sales_brain import settings
+from sales_brain import logs, settings
 from sales_brain.data import Data, DataError, Purchase, load
+
+log = logs.build.getChild("shelf")
 
 DAYS_IN_MONTH = 30
 
@@ -100,6 +102,12 @@ def shelf(
         raise ValueError(f"{retailer_id} has no purchase history for {', '.join(sorted(unknown))}")
 
     items = [estimate(p, reported_left.get(p.sku), today) for p in purchases]
+    for item in items:
+        log.debug(
+            "%s %s: %.1f left, runs out %s, %s%s",
+            retailer_id, item.sku, item.units_left, item.run_out_date, item.label.value,
+            " (shopkeeper told us)" if item.told_by_shopkeeper else "",
+        )
     return sorted(items, key=lambda item: (item.run_out_date or date.max, item.sku))
 
 
@@ -120,6 +128,8 @@ def main(arguments: list[str] | None = None) -> int:
         help="what the shopkeeper says is left, such as P017=5",
     )
     options = parser.parse_args(arguments)
+    logs.start()
+    log.info("Showing shelf for %s, shopkeeper told us %s", options.shop, dict(options.told))
 
     try:
         data = load()
@@ -127,6 +137,7 @@ def main(arguments: list[str] | None = None) -> int:
             raise ValueError(f"There is no shop {options.shop}")
         items = shelf(data, options.shop, dict(options.told))
     except (DataError, OSError, ValueError) as problem:
+        log.error("%s", problem)
         print(problem, file=sys.stderr)
         return 1
 
