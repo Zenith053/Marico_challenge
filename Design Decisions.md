@@ -105,3 +105,5 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 **Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no suggestion would leave a shop with more than 45 days of stock.
 
 **Still to decide:** the exact wording, including how to bring up the extra products at "Aur kuch?".
+
+> **Note for later:** rather than asking, should we suggest? For example, "9 bhej doon?" (shall I send 9?) instead of "kitna chahiye?" (how many do you want?).
