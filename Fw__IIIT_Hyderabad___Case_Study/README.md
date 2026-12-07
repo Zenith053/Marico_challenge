@@ -2,7 +2,7 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the sales brain. Steps 1 to 5 of 7 are done; step 6 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** building the sales brain. Steps 1 to 6 of 7 are done; step 7 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
@@ -13,23 +13,16 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 3. Suggested order | Quantity per item, based on the shop's needs and fair share of the distributor's stock, with a reason | Friends Provisions shows 11 Parachute 500 ml (₹1,936) and 5 Saffola Gold 1 litre | **Done** |
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | **Done** |
 | 5. Call list | Who to call today, in which slot and order | 20 shops today, and the 3 do-not-call shops never appear | **Done** |
-| 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Next** |
-| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | To do |
+| 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Done** |
+| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | **Next** |
 
 ### Agreed rules still to build
 
 The reasons are in `Design Decisions.md`. The numbers we assumed are in `sales_brain/settings.py`.
 
-**Step 6, live checks**
-
-- Tools: `update_shelf`, `find_product`, `set_item`, `read_order`, `confirm_order`, `log_outcome`. Each call is locked to one shop.
-- Accept his number up to the distributor's stock. If he wants more, say how many are available and ask if that works. Never promise a restocking date.
-- "Same as last time": use his last quantity and say it aloud.
-- More than 3 times his usual quantity: repeat it once to check we heard it correctly.
-- Unclear number or unit ("a few more", "2 boxes"): ask for the number of pieces.
-
 **Step 7, call memory**
 
+- Tool: `log_outcome`, for callbacks, complaints, requests for a human, market news and "don't call again".
 - Tables: `shop_products`, `suggestions`, `orders`, `order_items`, `calls`, `follow_ups`, plus stock and do-not-call requests.
 - Save each answer as it happens. When he confirms, save the order, stock and history together.
 - New products go from new to trial (he said yes once) to regular (ordered twice). On the call after a trial order, ask how it sold instead of offering another new product. If it isn't selling, don't push it again.
@@ -38,6 +31,7 @@ The reasons are in `Design Decisions.md`. The numbers we assumed are in `sales_b
 
 **Agent's conversation**
 
+- If a product is out of stock, offer the alternative once. If he says no, move on. Never promise a restocking date.
 - Give one number with a true reason. Don't compare it with last time unless he asks.
 - Don't repeat names already covered, and say a name once even if he needs two sizes.
 - Skip the new product if he's busy, complaining or not ordering.

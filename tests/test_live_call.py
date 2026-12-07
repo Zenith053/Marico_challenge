@@ -213,3 +213,92 @@ def test_read_order_leaves_out_refused_changes(call):
     call.set_item("P001", 500)
     call.set_item("P010", 2, "box")
     assert [(i["sku"], i["units"]) for i in call.read_order()["items"]] == [("P001", 10)]
+
+
+def test_confirm_order_creates_the_record(call):
+    call.set_item("P001", 15)
+    call.read_order()
+    answer = call.confirm_order()
+    assert answer["status"] == "ok"
+    assert answer["order"] == call.confirmed_order == {
+        "order_id": "ORD-test-call", "call_id": "test-call", "order_date": "2026-11-20",
+        "retailer_id": "R003", "distributor_id": "D001",
+        "items": [{
+            "sku": "P001", "product": "Parachute Coconut Oil", "pack_size": "500 ml",
+            "units": 15, "price_inr": 176, "value_inr": 2640,
+        }],
+        "total_inr": 2640, "confirmation_status": "confirmed",
+    }
+    json.dumps(answer)
+
+
+def test_nothing_is_confirmed_without_a_read_back(call):
+    assert call.confirm_order() == {"status": "empty"}
+    call.set_item("P001", 10)
+    assert call.confirm_order() == {"status": "read_back_first"}
+    assert call.confirmed_order is None
+
+
+def test_a_correction_needs_a_new_read_back(call):
+    call.set_item("P001", 10)
+    call.read_order()
+    call.set_item("P001", 15)
+    assert call.confirm_order() == {"status": "read_back_first"}
+    call.read_order()
+    assert call.confirm_order()["order"]["items"][0]["units"] == 15
+
+
+def test_confirming_twice_does_not_create_a_second_order(call):
+    call.set_item("P001", 10)
+    call.read_order()
+    first = call.confirm_order()["order"]
+    assert call.confirm_order() == {"status": "already_confirmed", "order": first}
+
+
+def test_one_more_thing_after_confirming(call):
+    call.set_item("P001", 10)
+    call.read_order()
+    call.confirm_order()
+    call.set_item("P010", 8)
+    assert [i["sku"] for i in call.confirmed_order["items"]] == ["P001"]  # still stands
+    assert call.confirm_order() == {"status": "read_back_first"}
+    call.read_order()
+    order = call.confirm_order()["order"]
+    assert ([i["sku"] for i in order["items"]], order["order_id"]) == (["P001", "P010"], "ORD-test-call")
+
+
+def test_cancelling_after_confirming(call):
+    call.set_item("P001", 10)
+    call.read_order()
+    call.confirm_order()
+    call.set_item("P001", 0)
+    assert call.confirm_order() == {"status": "read_back_first"}
+    call.read_order()
+    answer = call.confirm_order()
+    assert (answer["status"], answer["order"]["confirmation_status"]) == ("cancelled", "cancelled")
+    assert (answer["order"]["items"], answer["order"]["total_inr"]) == ([], 0)
+
+
+def test_stock_is_checked_again_when_he_confirms(data):
+    live = with_stock(data, P001=20)
+    call = LiveCall(live, "R003", "test-call")
+    call.set_item("P001", 15)
+    call.read_order()
+    live.stock["D001", "P001"] = 8  # another shop has ordered
+    answer = call.confirm_order()
+    assert answer["status"] == "stock_changed"
+    assert (answer["items"][0]["units"], answer["items"][0]["available_units"]) == (15, 8)
+    assert call.confirmed_order is None
+    call.set_item("P001", 8)
+    call.read_order()
+    assert call.confirm_order()["status"] == "ok"
+
+
+def test_tools_write_to_the_live_log(call, monkeypatch):
+    events = []
+    monkeypatch.setattr("sales_brain.logs.call_event", lambda *what, **details: events.append((what, details)))
+    call.set_item("P001", 2, "box")
+    assert events == [(
+        ("test-call", "set_item"),
+        {"shop": "R003", "sku": "P001", "quantity": 2, "unit": "box", "status": "ask_pieces"},
+    )]

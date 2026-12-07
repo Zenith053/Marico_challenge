@@ -30,6 +30,10 @@ class LiveCall:
         self._order: dict[str, int] = {}  # units by SKU, in the order he asked for them
         self._asked_to_check: tuple[str, int] | None = None  # the unusual quantity we repeated
         self._read_back: dict[str, int] | None = None  # the order as last read out to him
+        # The order record. If he changes something after confirming, this stays as it is until
+        # he confirms the new version.
+        self.confirmed_order: dict | None = None
+        self._confirmed_units: dict[str, int] = {}
 
     def find_product(self, words: str) -> dict:
         """Find what he means, with price and stock. `words` are in English letters.
@@ -106,6 +110,44 @@ class LiveCall:
         self._read_back = dict(self._order)
         answer = {"status": "ok" if self._order else "empty"} | self._items()
         return self._done("read_order", answer, total_inr=self._total())
+
+    def confirm_order(self) -> dict:
+        """Finalise the order. Use it only after he clearly says yes to the read-back.
+
+        ok: the order is placed. cancelled: he removed everything from an order he had already
+        confirmed. already_confirmed: nothing has changed since he confirmed. read_back_first:
+        the order has changed or was never read out, so read it all and ask again.
+        stock_changed: tell him how many are available now. empty: there is nothing to confirm.
+        """
+        return self._done("confirm_order", self._confirm_order())
+
+    def _confirm_order(self) -> dict:
+        if self.confirmed_order and self._order == self._confirmed_units:
+            return {"status": "already_confirmed", "order": self.confirmed_order}
+        if not self._order and not self._confirmed_units:
+            return {"status": "empty"}
+        if self._read_back != self._order:
+            return {"status": "read_back_first"}
+        # Another shop may have bought some since he asked for it.
+        short = [
+            self._line(sku) | {"available_units": self._stock(sku)}
+            for sku, units in self._order.items() if units > self._stock(sku)
+        ]
+        if short:
+            self._read_back = None
+            return {"status": "stock_changed", "items": short}
+
+        self._confirmed_units = dict(self._order)
+        self.confirmed_order = {
+            "order_id": f"ORD-{self.call_id}",
+            "call_id": self.call_id,
+            "order_date": self._today.isoformat(),
+            "retailer_id": self.shop.id,
+            "distributor_id": self.shop.distributor_id,
+            **self._items(),
+            "confirmation_status": "confirmed" if self._order else "cancelled",
+        }
+        return {"status": "ok" if self._order else "cancelled", "order": self.confirmed_order}
 
     def _items(self) -> dict:
         items = []
