@@ -193,3 +193,23 @@ def test_same_as_last_time(call):
 def test_same_as_last_time_still_checks_stock(data):
     answer = LiveCall(with_stock(data, P001=4), "R003", "test-call").same_as_last_time("P001")
     assert (answer["status"], answer["available_units"]) == ("not_enough_stock", 4)
+
+
+def test_read_order_gives_the_latest_quantities_and_total(call):
+    assert call.read_order() == {"status": "empty", "items": [], "total_inr": 0}
+    call.set_item("P001", 10)
+    call.set_item("P010", 8)
+    call.set_item("P001", 15)
+    answer = call.read_order()
+    assert [(i["sku"], i["units"], i["value_inr"]) for i in answer["items"]] == [
+        ("P001", 15, 2640), ("P010", 8, 2240),
+    ]
+    assert (answer["status"], answer["total_inr"]) == ("ok", 4880)
+    json.dumps(answer)
+
+
+def test_read_order_leaves_out_refused_changes(call):
+    call.set_item("P001", 10)
+    call.set_item("P001", 500)
+    call.set_item("P010", 2, "box")
+    assert [(i["sku"], i["units"]) for i in call.read_order()["items"]] == [("P001", 10)]

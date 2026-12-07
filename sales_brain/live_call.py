@@ -29,6 +29,7 @@ class LiveCall:
         self._left: dict[str, int] = {}  # what he has told us is left, by SKU
         self._order: dict[str, int] = {}  # units by SKU, in the order he asked for them
         self._asked_to_check: tuple[str, int] | None = None  # the unusual quantity we repeated
+        self._read_back: dict[str, int] | None = None  # the order as last read out to him
 
     def find_product(self, words: str) -> dict:
         """Find what he means, with price and stock. `words` are in English letters.
@@ -96,6 +97,29 @@ class LiveCall:
         else:
             answer = {"status": "never_bought" if sku in self._data.products else "unknown_product"}
         return self._done("same_as_last_time", answer, sku=sku)
+
+    def read_order(self) -> dict:
+        """Get the whole order to read back to him before he confirms it.
+
+        ok: say every item and the total, then ask him to confirm. empty: nothing is ordered.
+        """
+        self._read_back = dict(self._order)
+        answer = {"status": "ok" if self._order else "empty"} | self._items()
+        return self._done("read_order", answer, total_inr=self._total())
+
+    def _items(self) -> dict:
+        items = []
+        for sku, units in self._order.items():
+            product = self._data.products[sku]
+            items.append({
+                "sku": sku,
+                "product": product.name,
+                "pack_size": product.pack_size,
+                "units": units,
+                "price_inr": product.price_inr,
+                "value_inr": units * product.price_inr,
+            })
+        return {"items": items, "total_inr": self._total()}
 
     def _set_item(self, sku: str, quantity: float, unit: str) -> dict:
         product = self._data.products.get(sku)
