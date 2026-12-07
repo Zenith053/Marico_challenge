@@ -18,10 +18,8 @@ SALES_MARGIN = 0.20
 # build.log and live.log go here. See logs.py.
 LOG_DIR = PROJECT_DIR / "logs"
 
-# Products the agent suggests with a quantity, then names only when asking "anything else?".
-# One of those names is a new product, if there is a suitable one.
-MAX_LEAD_PRODUCTS = 3
-MAX_REMINDERS = 3
+# The most product names the agent says at once. The list itself can be longer.
+NAMES_AT_ONCE = 3
 
 # SKUs that have just been launched, such as ("P012",). They are suggested first, but only to
 # shops they suit. Marico's data has no launch dates, so this stays empty until we are told.

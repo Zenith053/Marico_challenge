@@ -3,7 +3,7 @@ from dataclasses import replace
 import pytest
 
 from sales_brain.data import load
-from sales_brain.shelf import Label
+from sales_brain.shelf import Label, shelf
 from sales_brain.suggest import Basis, main, plan, quantity
 
 
@@ -18,18 +18,38 @@ def plans(data):
 
 
 def everything(result):
-    return result.lead + result.reminders
+    return [size for mention in result.lead + result.later for size in mention.sizes]
+
+
+def all_sets(result):
+    covered = {mention.name for mention in result.lead}
+    sets = []
+    while names := result.next_names(covered):
+        sets.append(names)
+        covered.update(names)
+    return sets
 
 
 def test_friends_provisions(data):
     result = plan(data, "R003")
-    assert [(s.product.sku, s.units, s.value_inr) for s in result.lead] == [
+    lead = [mention.sizes[0] for mention in result.lead]
+    assert [(s.product.sku, s.units, s.value_inr) for s in lead] == [
         ("P001", 9, 1584),  # Parachute 500 ml: a preferred brand, so it comes first
         ("P010", 8, 2240),  # Saffola Oats 1 kg
         ("P006", 11, 1848),  # Saffola Gold 1 litre
     ]
     assert result.lead_value_inr == 5672
-    assert [s.product.name for s in result.reminders] == ["Nihar Naturals Coconut Oil"]
+    assert all_sets(result) == [
+        ["Nihar Naturals Coconut Oil", "Saffola Honey", "Set Wet Deodorant"],
+        ["Set Wet Hair Gel", "Livon Serum"],
+    ]
+
+
+def test_sizes_of_a_product_share_one_name(data):
+    result = plan(data, "R003")
+    sizes = {m.name: [(s.product.sku, s.units) for s in m.sizes] for m in result.lead + result.later}
+    assert sizes["Saffola Oats"] == [("P010", 8), ("P009", 13)]
+    assert sizes["Nihar Naturals Coconut Oil"] == [("P018", 5), ("P017", 8)]
 
 
 def test_suggests_more_than_usual_when_usual_would_run_out(data):
@@ -71,35 +91,71 @@ def test_value_uses_the_billing_price(data, plans):
             assert s.value_inr == s.units * data.products[s.product.sku].price_inr
 
 
-def test_at_most_three_of_each_and_no_product_twice(plans):
+def test_never_more_than_three_names_at_once_and_no_name_twice(plans):
     for result in plans.values():
-        names = [s.product.name for s in everything(result)]
-        assert len(result.lead) <= 3
-        assert len(result.reminders) + bool(result.new_product) <= 3
+        sets = [[mention.name for mention in result.lead], *all_sets(result)]
+        names = [name for group in sets for name in group]
+        assert all(len(group) <= 3 for group in sets)
         assert len(names) == len(set(names))
 
 
-def test_only_suggests_products_that_may_be_low(plans):
-    assert all(s.shelf.label is not Label.FINE for r in plans.values() for s in everything(r))
+def test_covers_everything_in_stock_he_needs_before_his_next_order(data, plans):
+    for shop, result in plans.items():
+        gap = data.retailers[shop].order_every_days
+        needed = {
+            item.sku for item in shelf(data, shop)
+            if (item.label is not Label.FINE or item.days_left <= gap)
+            and data.stock_for(shop, item.sku) > 0
+        }
+        assert {s.product.sku for s in everything(result)} == needed
+
+
+def test_low_products_come_before_those_running_out_later(plans):
+    for result in plans.values():
+        first_sizes = [mention.sizes[0].shelf for mention in result.lead + result.later]
+        is_later = [item.label is Label.FINE for item in first_sizes]
+        assert is_later == sorted(is_later)
+        days = [item.days_left for item in first_sizes if item.label is Label.FINE]
+        assert days == sorted(days)
+        assert all(m.sizes[0].shelf.label is not Label.FINE for m in result.lead)
+
+
+def test_new_product_is_always_the_last_name(plans):
+    for result in plans.values():
+        assert all_sets(result)[-1][-1] == result.new_product.product.name
+
+
+def test_skips_names_already_covered(data):
+    covered = {"Nihar Naturals Coconut Oil", "Set Wet Deodorant"}
+    assert plan(data, "R003").next_names(covered) == [
+        "Saffola Honey", "Set Wet Hair Gel", "Livon Serum",
+    ]
 
 
 def test_starts_with_a_preferred_brand_if_one_is_low(data, plans):
     for shop, result in plans.items():
         preferred = data.retailers[shop].preferred_brands
-        if any(s.product.brand in preferred for s in everything(result)):
-            assert result.lead[0].product.brand in preferred
+        low = [s for s in everything(result) if s.shelf.label is not Label.FINE]
+        if any(s.product.brand in preferred for s in low):
+            assert result.lead[0].sizes[0].product.brand in preferred
 
 
-def test_stops_at_the_typical_order_value(data, plans):
+def test_lead_stops_at_the_typical_order_value(data, plans):
     for shop, result in plans.items():
-        before_last = sum(s.value_inr for s in result.lead[:-1])
+        before_last = sum(mention.sizes[0].value_inr for mention in result.lead[:-1])
         assert before_last < data.retailers[shop].typical_order_inr
 
 
-def test_drops_a_product_the_shopkeeper_has_plenty_of(data):
+def test_drops_a_product_that_will_last_until_his_next_order(data):
     result = plan(data, "R003", {"P001": 20})
     assert "P001" not in {s.product.sku for s in everything(result)}
-    assert result.lead[0].product.brand == "Nihar"  # the other preferred brand
+    assert result.lead[0].sizes[0].product.brand == "Nihar"  # the other preferred brand
+
+
+def test_keeps_a_product_he_has_some_of_but_not_enough(data):
+    # 4 left at 0.4 a day is 10 days, and he orders every 12.
+    result = plan(data, "R003", {"P001": 4})
+    assert "Parachute Coconut Oil" in {mention.name for mention in result.later}
 
 
 def test_lists_low_products_the_distributor_has_run_out_of(data, plans):
@@ -113,6 +169,6 @@ def test_view(capsys):
     output = capsys.readouterr().out
     assert "Parachute Coconut Oil 500 ml: 9 units, ₹1,584" in output
     assert "9 is usual quantity" in output
-    assert "Livon Serum 50 ml (NEW for him" in output
+    assert "Livon Serum (NEW for him, 50 ml" in output
     assert main(["R999"]) == 1
     assert "no shop R999" in capsys.readouterr().err

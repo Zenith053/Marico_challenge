@@ -5,6 +5,7 @@ Run `python -m sales_brain.suggest R003` to see one shop's suggestions, or
 """
 
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum
@@ -35,17 +36,35 @@ class Suggestion:
 
 
 @dataclass(frozen=True)
-class Plan:
-    """What to say on one call."""
+class Mention:
+    """One product name to bring up, with every size of it that he needs."""
 
-    lead: list[Suggestion]  # suggest these one at a time, with the quantity
-    reminders: list[Suggestion]  # only name these when asking "anything else?"
-    new_product: NewProduct | None  # name this with the reminders; he has never bought it
-    out_of_stock: list[Product]  # running low, but the distributor has none
+    name: str
+    sizes: list[Suggestion]  # most important first; say the name once, then settle the size
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What to bring up on one call, most important first."""
+
+    lead: list[Mention]  # one at a time, with the size and quantity of the first size
+    later: list[Mention]  # names only, up to 3 at once: use next_names()
+    new_product: NewProduct | None  # comes last; he has never bought it
+    out_of_stock: list[Product]  # needed before his next order, but the distributor has none
 
     @property
     def lead_value_inr(self) -> int:
-        return sum(suggestion.value_inr for suggestion in self.lead)
+        return sum(mention.sizes[0].value_inr for mention in self.lead)
+
+    def next_names(self, covered: Collection[str] = ()) -> list[str]:
+        """The next set of names to say after the lead products.
+
+        `covered` has every name already brought up by the agent or the shopkeeper.
+        """
+        names = [mention.name for mention in self.later]
+        if self.new_product:
+            names.append(self.new_product.product.name)
+        return [name for name in names if name not in covered][: settings.NAMES_AT_ONCE]
 
 
 def _round(numerator: int, denominator: int) -> int:
@@ -74,68 +93,81 @@ def plan(
     reported_left: dict[str, int] | None = None,
     today: date = settings.TODAY,
 ) -> Plan:
-    """Choose what to suggest. Products the shopkeeper has plenty of are left out."""
+    """List what he needs before his next order, starting with what is already low."""
     shop = data.retailers[retailer_id]
     purchases = {p.sku: p for p in data.purchases[retailer_id]}
 
-    options, out_of_stock = [], []
+    low, soon, out_of_stock = [], [], []
     for item in shelf(data, retailer_id, reported_left, today):
-        if item.label is Label.FINE:
-            continue
+        if item.label is Label.FINE and item.days_left > shop.order_every_days:
+            continue  # lasts until his next order
         product, stock = data.products[item.sku], data.stock_for(retailer_id, item.sku)
         if stock == 0:
             out_of_stock.append(product)
             continue
         units, basis = quantity(shop, purchases[item.sku], product, stock)
         if units:
-            options.append(Suggestion(product, units, units * product.price_inr, basis, item))
+            suggestion = Suggestion(product, units, units * product.price_inr, basis, item)
+            (soon if item.label is Label.FINE else low).append(suggestion)
 
-    ranked = _one_size_each(_preferred_brand_first(options, shop))
-    lead = _until_typical_order(ranked[: settings.MAX_LEAD_PRODUCTS], shop.typical_order_inr)
-    new_product = pick_new_product(data, retailer_id)
-    reminder_places = settings.MAX_REMINDERS - (1 if new_product else 0)
+    soon.sort(key=lambda s: (s.shelf.days_left, s.product.sku))
+    mentions = _by_name(_rank_low(low, shop) + soon)
+    lead = _choose_lead(mentions, shop.typical_order_inr)
     result = Plan(
         lead=lead,
-        reminders=ranked[len(lead) : len(lead) + reminder_places],
-        new_product=new_product,
+        later=mentions[len(lead) :],
+        new_product=pick_new_product(data, retailer_id),
         out_of_stock=out_of_stock,
     )
     log.debug(
-        "%s: lead with %s (Rs %d, typical order Rs %d), remind about %s, out of stock %s",
+        "%s: lead with %s (Rs %d, typical order Rs %d), then %s, out of stock %s",
         retailer_id,
-        [f"{s.product.sku} x {s.units}" for s in result.lead],
+        [f"{m.sizes[0].product.sku} x {m.sizes[0].units}" for m in result.lead],
         result.lead_value_inr,
         shop.typical_order_inr,
-        [s.product.sku for s in result.reminders],
+        [[s.product.sku for s in m.sizes] for m in result.later],
         [p.sku for p in result.out_of_stock],
     )
     return result
 
 
-def _preferred_brand_first(options: list[Suggestion], shop: Retailer) -> list[Suggestion]:
-    """Highest value first, except that the very first is from a preferred brand if possible."""
-    ranked = sorted(options, key=lambda s: (-s.value_inr, s.product.sku))
+def _rank_low(low: list[Suggestion], shop: Retailer) -> list[Suggestion]:
+    """Start with a preferred brand if possible, then likely low before not sure, then value."""
+    ranked = sorted(
+        low,
+        key=lambda s: (s.shelf.label is not Label.LIKELY_LOW, -s.value_inr, s.product.sku),
+    )
     first = next((s for s in ranked if s.product.brand in shop.preferred_brands), None)
     return ranked if first is None else [first] + [s for s in ranked if s is not first]
 
 
-def _one_size_each(ranked: list[Suggestion]) -> list[Suggestion]:
-    """Keep only the best-ranked pack size of each product."""
-    best: dict[str, Suggestion] = {}
+def _by_name(ranked: list[Suggestion]) -> list[Mention]:
+    """Put all sizes of a product together, at the place of its most important size."""
+    sizes: dict[str, list[Suggestion]] = {}
     for suggestion in ranked:
-        best.setdefault(suggestion.product.name, suggestion)
-    return list(best.values())
+        sizes.setdefault(suggestion.product.name, []).append(suggestion)
+    return [Mention(name, group) for name, group in sizes.items()]
 
 
-def _until_typical_order(ranked: list[Suggestion], typical_order_inr: int) -> list[Suggestion]:
-    """Stop once the total reaches the shop's typical order, but keep at least one."""
-    chosen, total = [], 0
-    for suggestion in ranked:
-        if total >= typical_order_inr:
+def _choose_lead(mentions: list[Mention], typical_order_inr: int) -> list[Mention]:
+    """Up to 3 low products, stopping once they reach the shop's typical order."""
+    lead, total = [], 0
+    for mention in mentions[: settings.NAMES_AT_ONCE]:
+        first = mention.sizes[0]
+        if first.shelf.label is Label.FINE or total >= typical_order_inr:
             break
-        chosen.append(suggestion)
-        total += suggestion.value_inr
-    return chosen
+        lead.append(mention)
+        total += first.value_inr
+    return lead
+
+
+def _sizes(suggestions: list[Suggestion]) -> str:
+    """For example "500 ml: 5 ready, likely low; 200 ml: 8 ready, not sure"."""
+    return "; ".join(
+        f"{s.product.pack_size}: {s.units} ready, "
+        + (f"runs out ~{s.shelf.run_out_date:%d %b}" if s.shelf.label is Label.FINE else s.shelf.label.value)
+        for s in suggestions
+    )
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -158,31 +190,39 @@ def main(arguments: list[str] | None = None) -> int:
     if shop.do_not_call:
         print("DO NOT CALL this shop.")
 
-    print("\nSuggest, one at a time:")
-    for s in result.lead:
-        bought = purchases[s.product.sku]
-        ask = "; ask how much is left first" if s.shelf.label is Label.NOT_SURE else ""
-        print(f"  {s.product.name} {s.product.pack_size}: {s.units} units, ₹{s.value_inr:,}")
+    print("\nSet 1, one at a time with the quantity:")
+    for mention in result.lead:
+        first, *others = mention.sizes
+        bought = purchases[first.product.sku]
+        ask = "; ask how much is left first" if first.shelf.label is Label.NOT_SURE else ""
+        print(f"  {mention.name} {first.product.pack_size}: {first.units} units, ₹{first.value_inr:,}")
         print(
-            f"    {s.shelf.label.value}: last bought {bought.last_quantity}, "
+            f"    {first.shelf.label.value}: last bought {bought.last_quantity}, "
             f"{bought.days_since} days ago{ask}"
         )
-        print(f"    {s.units} is {s.basis.value}")
+        print(f"    {first.units} is {first.basis.value}")
+        if others:
+            print(f"    then ask about {_sizes(others)}")
     if not result.lead:
-        print("  nothing is running low")
+        print("  nothing is low")
     print(f"  Total ₹{result.lead_value_inr:,} (typical order ₹{shop.typical_order_inr:,})")
 
-    print("\nThen ask \"anything else?\" and name:")
-    for s in result.reminders:
-        print(f"  {s.product.name} (he buys it, {s.shelf.label.value})")
+    sizes = {mention.name: _sizes(mention.sizes) for mention in result.later}
     if result.new_product:
         new = result.new_product
-        print(f"  {new.product.name} {new.product.pack_size} (NEW for him: {new.why.value})")
-    if not result.reminders and not result.new_product:
-        print("  nothing more")
+        sizes[new.product.name] = f"NEW for him, {new.product.pack_size}: {new.why.value}"
+    covered: set[str] = set()
+    number = 2
+    while names := result.next_names(covered):
+        print(f"\nSet {number}, names only:")
+        for name in names:
+            print(f"  {name} ({sizes[name]})")
+        covered.update(names)
+        number += 1
+
     if result.out_of_stock:
         names = ", ".join(f"{p.name} {p.pack_size}" for p in result.out_of_stock)
-        print(f"\nRunning low, but the distributor has none: {names}")
+        print(f"\nHe needs these, but the distributor has none: {names}")
     return 0
 
 

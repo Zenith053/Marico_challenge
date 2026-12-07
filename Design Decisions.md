@@ -80,14 +80,23 @@ When the agent is live, the build log keeps only warnings and errors. Build mess
 
 We don't suggest less than the shop's usual quantity unless the distributor has less in stock. If the product is out of stock, we don't suggest it. If the shopkeeper tells us he has plenty, we don't push it.
 
-**Products to lead with:** up to 3 that are likely low or not sure, each with a quantity.
+**Products:** make one priority list of everything he needs before his next order, and say **at most 3 names at once**. The 3 is a limit on each set, not on the list.
 
-- Start with one of his preferred brands, if one is low. After that, the highest value comes first.
-- Suggest only one size of each product.
-- Stop once the total reaches his typical order value, but always suggest at least one.
-- For "not sure" products, ask how much is left first (decision 2).
+| Order on the list | Which products |
+|---|---|
+| 1. Already low | One of his preferred brands first, then likely low before not sure, then the highest value |
+| 2. Running out before his next order | The earliest first |
+| 3. Something new | One product he has never bought (decision 6) |
 
-**At "Aur kuch?" (anything else?):** mention up to 3 more low products that he usually buys, **by name only, with no quantity**. If he wants one, ask how many. One of the 3 places goes to a new product (decision 6).
+**How we go through the list**
+
+- **Set 1:** up to 3 low products, one at a time, **with a quantity**. Stop the set early once it reaches his typical order value, but include at least one if anything is low. For "not sure" products, ask how much is left first (decision 2).
+- **Later sets, at "Aur kuch?" (anything else?):** up to 3 **names only**. The quantities are ready if he shows interest.
+- **Two sizes of one product:** say the name once, then settle the size. In set 1, ask about the other size straight after.
+- **Skip** anything he or the agent has already brought up.
+- **Stop** going through the list when he says "bas" (that's all).
+
+**Why a list:** products run out on different days, so one call should cover as much as possible. In our simulation, the list gave orders about 18% bigger with about 10% fewer calls than mentioning only a few low products. The gain nearly disappears if he often says "bas" early, so the most important products must come first. The simulation uses assumed answers, not real calls.
 
 **Wording**
 
@@ -100,7 +109,7 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 - No bargaining over quantity, and never invent or promise a discount.
 - If there isn't enough stock, say how many are available and ask if that works.
 - If the number or unit is unclear ("a few more", "2 boxes"), ask for the exact number of pieces.
-- When he says that's all, stop suggesting, read back the order and ask him to confirm.
+- When he says that's all, mention the new product once if he hasn't heard it (decision 6, **review later**). Then read back the order and ask him to confirm.
 
 **Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no suggestion would leave a shop with more than 45 days of stock.
 
@@ -134,7 +143,9 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 
 **Decided:** 7 December 2026
 
-On every call where he is ordering, we mention one product he has never bought. It takes one of the 3 places at "Aur kuch?" and is mentioned by name only.
+On every call where he is ordering, we mention one product he has never bought. It comes last on the list (decision 4) and is mentioned by name only.
+
+> **Review later:** if he says "bas" (that's all) before hearing the new product, we mention it once and then read back the order. This makes sure he hears it on every order call, but it could feel pushy. Check it in the shopkeeper trials.
 
 **It must be relevant:**
 
@@ -155,7 +166,7 @@ On every call where he is ordering, we mention one product he has never bought. 
 | **Trial** | He said yes once | On the next call, asks how it sold and offers it again |
 | **Regular** | He has ordered it twice | Treats it like his other products, with a shelf estimate and quantity |
 
-- The trial question takes the new product's place at "Aur kuch?", so he still hears no more than 3 names.
+- The trial question takes the new product's place on the list, so the call doesn't get longer.
 - If a trial product isn't selling, we don't push it again.
 - If he refuses a new product, we offer a different one next time and don't repeat the refused one for the next 3 calls (our assumption, can be changed).
 - We need the trial stage because one order doesn't tell us how fast a product sells in his shop. The second order does.
