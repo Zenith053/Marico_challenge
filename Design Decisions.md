@@ -161,3 +161,35 @@ On every call where he is ordering, we mention one product he has never bought. 
 - We need the trial stage because one order doesn't tell us how fast a product sells in his shop. The second order does.
 
 **Why not embeddings?** We considered matching products to shops with cosine similarity, and tested it by hiding one product each shop buys and checking whether similarity could find it. It scored 0.50 to 0.51, where 0.50 is a random guess. The purchases in this synthetic data look random, so there is no pattern to learn. Similarity also tends to pick other sizes of the same product. With only 20 products, the category rule is simpler and easy to explain. We tested simple word and category vectors, not an AI embedding model. Embeddings are worth trying again with a larger catalogue and real sales data.
+
+## 7. Use a database to store each customer's history
+
+**Decided:** 7 December 2026. **To be built later**, with steps 6 and 7.
+
+We store each shop's history in a database, so the agent remembers what he bought, what we recommended, and what he accepted or refused.
+
+| | Use for |
+|---|---|
+| **Excel** | Marico's starting data. We only read it and never change it |
+| **SQLite** | Everything that changes during calls, in our prototype |
+| **PostgreSQL** | The real product, where thousands of calls save at once |
+
+**What we store**
+
+| Table | What it holds |
+|---|---|
+| `shop_products` | One row for each product a shop has bought or been offered: its stage (trial, regular or refused), last orders, and how often it was offered and accepted. No row means it's new to him |
+| `suggestions` | What we recommended on each call, why, and what he said |
+| `orders` and `order_items` | What he ordered, how many and at what price |
+| `calls` | When we called and how it ended |
+| `follow_ups` | Callbacks, complaints and requests for a human |
+
+Distributor stock and do-not-call requests also go into the database, because calls change them.
+
+**How we keep it fast and safe**
+
+1. Before the call, read that shop's rows once and keep them in memory.
+2. During the call, save each answer as it happens, so nothing is lost if the call drops.
+3. When he confirms, save the order, reduce the stock and update his history together, so they can't disagree.
+
+**Why:** without it, the agent would forget everything after each call, and two shops could be sold the same stock. The brief allows Excel, CSV or lightweight databases, so this is our choice. SQLite is free, needs no server and comes with Python.

@@ -108,7 +108,7 @@ Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
 
 ## Open decisions
 
-- **Technology:** language model, speech-to-text, text-to-speech, backend and data storage
+- **Technology:** language model, speech-to-text, text-to-speech and backend (data storage is decided, see `Design Decisions.md`)
 - **Call channel:** browser-based simulation or an approved telephony setup
 - **When to call:** the two triggers are decided (see `Design Decisions.md`); still open is how much must be running low to make a call worthwhile
 - **What and how much to recommend:** decided (see `Design Decisions.md`); still open is the agent's exact wording
