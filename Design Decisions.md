@@ -107,3 +107,25 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 **Still to decide:** the exact wording, including how to bring up the extra products at "Aur kuch?".
 
 > **Note for later:** rather than asking, should we suggest? For example, "9 bhej doon?" (shall I send 9?) instead of "kitna chahiye?" (how many do you want?).
+
+## 5. Prepare before the call, use tools only for changes and checks
+
+**Decided:** 7 December 2026. **To be built later**, with steps 6 and 7.
+
+**Before the call:** give the agent the shop's details, suggestions, quantities and reasons upfront, so it can start talking without calling a tool.
+
+**During the call:** use tools only when something changes or must be checked. Planned tools:
+
+| Tool | Used when he says |
+|---|---|
+| `update_shelf` | "I still have 5 left" |
+| `find_product` | "What does the small Parachute cost?" |
+| `set_item` | "Send 8" or "make it 15" (checks stock and updates the order) |
+| `read_order` | "That's all" (returns the exact items and total) |
+| `confirm_order` | "Yes, confirm it" |
+| `log_outcome` | "Call me later", a complaint, or "don't call again" |
+
+- Load the data once at startup and keep it in memory. Never read Excel during a call.
+- Lock each call to one shop. The AI doesn't choose the shop ID, so it can't reveal another shop's history by mistake.
+
+**Why:** our own code is fast (about 0.08 ms to prepare a shop's suggestions). We expect most of the delay to come from the AI and speech services, and each tool call usually adds another trip to the AI.
