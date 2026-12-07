@@ -36,6 +36,19 @@ MAX_DAYS_OF_STOCK = 45
 # How many of a new product to suggest, if he asks us. Our assumption.
 TRIAL_UNITS = 3
 
+# Call a shop when its low products are worth this much of its typical order. A lower number
+# means calling earlier, with fewer empty shelves but more deliveries.
+WORTH_A_CALL = 0.25
+
+# After an order, leave the shop alone for this much of its usual gap between orders.
+REST_AFTER_ORDER = 0.25
+
+# A shop is overdue when it is this far past its usual gap between orders. Our assumption.
+OVERDUE_BUFFER = 0.20
+
+# The most calls in one day, for the 97 shops we can call.
+CALLS_PER_DAY = 20
+
 # SKUs that have just been launched, such as ("P012",). They are suggested first, but only to
 # shops they suit. Marico's data has no launch dates, so this stays empty until we are told.
 NEW_LAUNCHES: tuple[str, ...] = ()
