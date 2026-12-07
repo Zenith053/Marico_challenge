@@ -38,7 +38,7 @@ Sales may be slower or faster than average, so each product gets one of three la
 |---|---|---|
 | **Likely low** | Low even if sales were slower | Leads with it |
 | **Not sure** | Low only if sales were normal or faster | Asks how much is left |
-| **Fine** | Not low even if sales were faster | Doesn't bring it up as a refill |
+| **Fine** | Not low even if sales were faster | Mentions it only if it will run out before his next order (decision 4) |
 
 If the shopkeeper tells us how much is left, that replaces our estimate.
 
@@ -111,7 +111,9 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 - If the number or unit is unclear ("a few more", "2 boxes"), ask for the exact number of pieces.
 - When he says that's all, mention the new product once if he hasn't heard it (decision 6, **review later**). Then read back the order and ask him to confirm.
 
-**Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no suggestion would leave a shop with more than 45 days of stock.
+**Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no low product would leave a shop with more than 45 days of stock.
+
+**Watch out for overstocking:** products that run out later still have some stock left, so the full quantity lasts longer. For 45 of these 178 suggestions it would last more than 45 days, and up to 62. He only hears the name at first, and his number is final.
 
 **Still to decide:** the exact wording, including how to bring up the extra products at "Aur kuch?".
 
