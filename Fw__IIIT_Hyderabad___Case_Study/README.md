@@ -1,0 +1,91 @@
+# Marico AI Telecalling Agent
+
+An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
+
+**Status:** design stage. Nothing has been built yet. This file records the design decisions so far, the rules we must follow, and what is still open.
+
+## Design decisions
+
+### 1. The AI handles conversation; code handles facts and rules
+
+The language model understands the retailer and phrases replies. Ordinary code looks up products, checks stock, calculates prices and totals, and saves the order.
+
+**Why:** a language model can state a wrong price or stock figure with confidence. Keeping these in code makes them accurate and testable.
+
+**Trade-off:** the model has to call our code during the conversation, which adds some work and a little delay.
+
+### 2. Build and test in text before adding voice
+
+Build order:
+
+1. Data loading and order rules
+2. Text-chat agent
+3. Voice (speech-to-text and text-to-speech)
+4. Testing against all supplied scenarios
+5. Architecture, business logic, impact and roadmap write-up
+
+**Why:** in text, a failure points to the conversation or order logic. With voice added, it could also be a speech recognition error.
+
+**Trade-off:** voice problems such as delay and interruptions show up later, so step 3 needs enough time.
+
+### 3. Hindi and English first
+
+Get these two working very well, then add one or two regional languages.
+
+**Why:** Hindi is the largest language group in the data (30 of 100 retailers), and switching from Hindi to English is a listed test scenario.
+
+**Trade-off:** the data has 10 preferred languages, so the first version will not serve every retailer in their own language.
+
+### 4. Treat 20 November 2026 as "today" for data calculations
+
+**Why:** the stock snapshot has this date. Using the real date would make every retailer look overdue for an order.
+
+### 5. Use the supplied scenarios as the acceptance test
+
+Each scenario in `Call_Scenarios` has its own pass criteria, and the agent should meet all of them before the demo.
+
+**Why:** the final demo includes three surprise scenarios, and the examples in the brief closely overlap with this sheet.
+
+### 6. Do not use Sharma Traders (R001) as the demo retailer
+
+**Why:** R001 is marked do-not-call, even though the sample conversation in the brief is with a "Sharma ji".
+
+## Rules set by the brief
+
+These are requirements, not choices.
+
+| Area | Rule |
+|---|---|
+| Stock | Check the retailer's mapped distributor. Never recommend or accept more than the available stock. |
+| Price | Calculate order value with `Distributor_Billing_Price_INR`. MRP is for reference only. |
+| Confirmation | Read back the full order and get an explicit yes. If anything is corrected, read it all back again. |
+| Unclear requests | Ask about unclear products, pack sizes, units or quantities. Never guess. |
+| Discounts | Never invent or promise one. |
+| Privacy | Do not reveal purchase history if the wrong person answers. |
+| Consent | Respect do-not-call flags, and record new requests not to be called. |
+| Escalation | Record complaints, callbacks and requests for a human. |
+| Calling | Simulate calls, or use an approved, consent-based setup. |
+
+Each saved order must include the retailer ID, distributor ID, SKU, quantity, order value and confirmation status.
+
+## Data notes
+
+Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
+
+| What we found | How we handle it |
+|---|---|
+| No box-to-piece conversion is supplied | Ask the retailer for the quantity in pieces |
+| Saffola Gold comes in 1-litre and 5-litre packs | Confirm the pack; with 1-litre packs, 10 litres = 10 units |
+| The workbook's README sheet says 20 scenarios, but there are 19 | Test all 19 |
+| The workbook's README sheet says 100 inventory rows, but there are 200 | Use all 200 (10 distributors × 20 SKUs) |
+
+## Open decisions
+
+- **Technology:** language model, speech-to-text, text-to-speech, backend and data storage
+- **Call channel:** browser-based simulation or an approved telephony setup
+- **When to call:** how to combine purchase frequency, days since last order and preferred calling window
+- **What and how much to recommend:** the formula based on purchase history and stock
+- **Cross-selling:** how to choose the one relevant suggestion, and when to skip it
+- **Escalation:** what triggers a handover beyond complaints and direct requests for a human
+- **Regional languages:** which one or two to add after Hindi and English
+- **Scale:** the approach for reaching 5 lakh outlets a day
