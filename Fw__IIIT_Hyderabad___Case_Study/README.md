@@ -10,7 +10,7 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 |---|---|---|---|
 | 1. Data loader | Reads the sheets and reports missing or mismatched data | 100 shops, 20 products, 1,000 purchase records, 200 stock records | **Done** |
 | 2. Shelf estimate | Stock left and days until it runs out, per product | Nihar 200 ml at Friends Provisions shows about 1 left | **Done** |
-| 3. Suggested order | Quantity per item, capped at distributor stock, with a reason | Parachute 500 ml at Friends Provisions shows 9 units, ₹1,584 | **Done** |
+| 3. Suggested order | Quantity per item, based on the shop's needs and fair share of the distributor's stock, with a reason | Friends Provisions shows 11 Parachute 500 ml (₹1,936) and 5 Saffola Gold 1 litre | **Done** |
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | **Done** |
 | 5. Call list | Who to call today, in which slot and order | The 3 do-not-call shops never appear | **Next** |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | To do |
@@ -103,6 +103,7 @@ Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
 |---|---|
 | No box-to-piece conversion is supplied | Ask the retailer for the quantity in pieces |
 | Saffola Gold comes in 1-litre and 5-litre packs | Confirm the pack; with 1-litre packs, 10 litres = 10 units |
+| No restocking dates or quantities are supplied | Assume the distributor's current stock must last 14 days, and never promise a restocking date |
 | The workbook's README sheet says 20 scenarios, but there are 19 | Test all 19 |
 | The workbook's README sheet says 100 inventory rows, but there are 200 | Use all 200 (10 distributors × 20 SKUs) |
 

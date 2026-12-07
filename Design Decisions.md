@@ -73,12 +73,40 @@ When the agent is live, the build log keeps only warnings and errors. Build mess
 
 **Decided:** 7 December 2026
 
-**Quantity:** suggest the **larger** of these two, up to the distributor's available stock:
+**Principle:** the distributor's stock decides how much we suggest. We aim to keep products available to as many shops as possible and protect the relationship with each shopkeeper, not to make every order as big as we can.
 
-- **Until next order:** daily sales × usual gap between orders
-- **Usual quantity:** average of the last two orders
+**How much we suggest**
 
-We don't suggest less than the shop's usual quantity unless the distributor has less in stock. If the product is out of stock, we don't suggest it. If the shopkeeper tells us he has plenty, we don't push it.
+1. **Base quantity:** the larger of his usual quantity (average of the last two orders) and his expected sales until the next order (daily sales × usual gap).
+2. **Low products:** the base quantity plus 25%. The extra never takes him past 45 days of stock.
+3. **Fair share:** when we suggest a number, we leave what the distributor's other shops need for the next 14 days, not counting do-not-call shops. If there isn't enough for everyone, we divide it by need. His share is at least a week of his own sales, if there is enough stock.
+4. **Out of stock:** we don't suggest it.
+5. **He says he has plenty:** we don't push it.
+
+Fair share limits **only our suggestion, never his order**.
+
+**When we say a number**
+
+| Product | What the agent does |
+|---|---|
+| **Likely low** | Suggests the quantity |
+| **Not sure** | Asks how much is left, and suggests a quantity only if it's low |
+| **Running out before his next order** | Says the name; he decides how many |
+| **New to him** | Says the name; he decides how many |
+
+If he asks us to decide ("aap hi batao"), we suggest a number within his fair share:
+
+- **Low:** the quantity above
+- **Running out later:** the base quantity minus what he should have left
+- **New:** a trial of 3
+
+**Example, Friends Provisions**
+
+| Product | Distributor has | We suggest |
+|---|---|---|
+| Parachute 500 ml | 134, plenty | 11 (usually 9) |
+| Saffola Gold 1 litre | 13, and other shops need about 8 | 5. If he asks for 11, he gets 11 |
+| Set Wet Hair Gel 250 g | 41, plenty | Nothing unless he asks, then 14 (he usually takes 20 and has about 6) |
 
 **Products:** make one priority list of everything he needs before his next order, and say **at most 3 names at once**. The 3 is a limit on each set, not on the list.
 
@@ -91,7 +119,7 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 **How we go through the list**
 
 - **Set 1:** up to 3 low products, one at a time, **with a quantity**. Stop the set early once it reaches his typical order value, but include at least one if anything is low. For "not sure" products, ask how much is left first (decision 2).
-- **Later sets, at "Aur kuch?" (anything else?):** up to 3 **names only**. The quantities are ready if he shows interest.
+- **Later sets, at "Aur kuch?" (anything else?):** up to 3 **names only**. If he's interested, follow "When we say a number" above.
 - **Two sizes of one product:** say the name once, then settle the size. In set 1, ask about the other size straight after.
 - **Skip** anything he or the agent has already brought up.
 - **Stop** going through the list when he says "bas" (that's all).
@@ -105,15 +133,28 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 
 **His answer**
 
-- We suggest a number once. His number is final, whether smaller or larger: say okay, note it and ask if he wants anything else.
+- We suggest a number once. **His number is final, whether smaller or larger, up to the distributor's stock**: say okay, note it and ask if he wants anything else.
+- **Never refuse or reduce his number to save stock for other shops.**
+- If he says "same as last time", use his last quantity and say it aloud: "6 pieces, theek hai?"
+- If his number is more than 3 times his usual quantity, repeat it once to check we heard it correctly. This isn't bargaining.
 - No bargaining over quantity, and never invent or promise a discount.
-- If there isn't enough stock, say how many are available and ask if that works.
+- If there isn't enough stock, say how many are available and ask if that works. Never promise a restocking date.
 - If the number or unit is unclear ("a few more", "2 boxes"), ask for the exact number of pieces.
 - When he says that's all, mention the new product once if he hasn't heard it (decision 6, **review later**). Then read back the order and ask him to confirm.
 
-**Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no low product would leave a shop with more than 45 days of stock.
+**Why never refuse him:** his order is certain, while other shops' need is only our estimate. In a 6-month simulation with restocking, accepting his number instead of refusing it changed sales to shops by −0.4% to +0.9%. If let-downs make some shopkeepers stop buying a product for a while, accepting usually sells more, by up to 2.6%. Refusing does share stock a little better, but we chose to protect the relationship.
 
-**Watch out for overstocking:** products that run out later still have some stock left, so the full quantity lasts longer. For 45 of these 178 suggestions it would last more than 45 days, and up to 62. He only hears the name at first, and his number is final.
+**What fair share does and doesn't do:** it helps when stock is short. It isn't a way to sell more: over 6 months, sales were about the same as with our earlier rule of suggesting the base quantity up to the stock (−0.6% to +1.5%). All of these results use assumed answers, not real calls.
+
+**Why we say fewer numbers:** suggesting the full quantity for products he still has would leave some shops with up to 62 days of stock. Letting him decide avoids that.
+
+**Our assumptions (can be changed)**
+
+- Distributor's stock must last: 14 days. Marico's data has no restocking dates or quantities, so we should replace this with the real dates if Marico shares them
+- Smallest fair share: 7 days of his sales
+- Extra for low products: 25%, up to 45 days of stock
+- Trial of a new product: 3 units
+- Unusual quantity: more than 3 times his usual. In Marico's data, a shop's last two orders of a product never differ by more than 3 times
 
 **Still to decide:** the exact wording, including how to bring up the extra products at "Aur kuch?".
 
@@ -139,7 +180,7 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 - Load the data once at startup and keep it in memory. Never read Excel during a call.
 - Lock each call to one shop. The AI doesn't choose the shop ID, so it can't reveal another shop's history by mistake.
 
-**Why:** our own code is fast (about 0.08 ms to prepare a shop's suggestions). We expect most of the delay to come from the AI and speech services, and each tool call usually adds another trip to the AI.
+**Why:** our own code is fast (under 1 ms to prepare a shop's suggestions). We expect most of the delay to come from the AI and speech services, and each tool call usually adds another trip to the AI.
 
 ## 6. Suggest one new product on every order call
 
