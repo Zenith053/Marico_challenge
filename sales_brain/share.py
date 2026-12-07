@@ -1,0 +1,49 @@
+"""Works out how much of each product to suggest without leaving other shops short (decision 4).
+
+This limits only what we suggest. If the shopkeeper asks for more, he can have anything the
+distributor has in stock.
+"""
+
+import math
+from collections import Counter
+from datetime import date
+
+from sales_brain import settings
+from sales_brain.data import Data
+from sales_brain.shelf import shelf
+
+
+def fair_shares(
+    data: Data,
+    retailer_id: str,
+    reported_left: dict[str, int] | None = None,
+    today: date = settings.TODAY,
+) -> dict[str, int]:
+    """The most to suggest to this shop, for every product its distributor has in stock."""
+    distributor_id = data.retailers[retailer_id].distributor_id
+    others: Counter[str] = Counter()  # what the distributor's other shops need, by SKU
+    for shop in data.retailers.values():
+        if shop.distributor_id == distributor_id and shop.id != retailer_id and not shop.do_not_call:
+            for item in shelf(data, shop.id, today=today):
+                others[item.sku] += _need(item.daily_sales, item.units_left)
+    mine = {item.sku: item for item in shelf(data, retailer_id, reported_left, today)}
+
+    shares = {}
+    for sku, product in data.products.items():
+        stock = data.stock_for(retailer_id, sku)
+        if stock == 0:
+            continue
+        item = mine.get(sku)
+        need = _need(item.daily_sales, item.units_left) if item else 0
+        spare = stock - others[sku]
+        if need > spare:  # not enough for everyone, so divide it by need
+            spare = stock * need / (need + others[sku])
+        at_least = math.ceil(item.daily_sales * settings.MIN_SHARE_DAYS) if item else 0
+        share = max(math.floor(round(spare, 6)), at_least, product.min_order_units)
+        shares[sku] = min(share, stock)
+    return shares
+
+
+def _need(daily_sales: float, units_left: float) -> float:
+    """Units to add to the shelf so it lasts as long as the distributor's stock must."""
+    return max(0.0, daily_sales * settings.STOCK_MUST_LAST_DAYS - units_left)

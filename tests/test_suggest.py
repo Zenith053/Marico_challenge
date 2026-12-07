@@ -2,8 +2,9 @@ from dataclasses import replace
 
 import pytest
 
+from sales_brain import settings
 from sales_brain.data import load
-from sales_brain.shelf import Label, shelf
+from sales_brain.shelf import Label, estimate, shelf
 from sales_brain.suggest import Basis, main, plan, quantity
 
 
@@ -34,13 +35,13 @@ def test_friends_provisions(data):
     result = plan(data, "R003")
     lead = [mention.sizes[0] for mention in result.lead]
     assert [(s.product.sku, s.units, s.value_inr) for s in lead] == [
-        ("P001", 9, 1584),  # Parachute 500 ml: a preferred brand, so it comes first
-        ("P010", 8, 2240),  # Saffola Oats 1 kg
-        ("P006", 11, 1848),  # Saffola Gold 1 litre
+        ("P001", 11, 1936),  # Parachute 500 ml: a preferred brand, so it comes first
+        ("P010", 10, 2800),  # Saffola Oats 1 kg
+        ("P018", 6, 888),  # Nihar 500 ml
     ]
-    assert result.lead_value_inr == 5672
+    assert result.lead_value_inr == 5624
     assert all_sets(result) == [
-        ["Nihar Naturals Coconut Oil", "Saffola Honey", "Set Wet Deodorant"],
+        ["Saffola Gold", "Saffola Honey", "Set Wet Deodorant"],
         ["Set Wet Hair Gel", "Livon Serum"],
     ]
 
@@ -48,41 +49,79 @@ def test_friends_provisions(data):
 def test_sizes_of_a_product_share_one_name(data):
     result = plan(data, "R003")
     sizes = {m.name: [(s.product.sku, s.units) for s in m.sizes] for m in result.lead + result.later}
-    assert sizes["Saffola Oats"] == [("P010", 8), ("P009", 13)]
-    assert sizes["Nihar Naturals Coconut Oil"] == [("P018", 5), ("P017", 8)]
+    assert sizes["Saffola Oats"] == [("P010", 10), ("P009", 8)]
+    assert sizes["Nihar Naturals Coconut Oil"] == [("P018", 6), ("P017", 10)]
 
 
-def test_suggests_more_than_usual_when_usual_would_run_out(data):
+def how_many(data, sku, stock=1000, share=1000, left=None, shop="R003", min_order=1):
+    purchase = next(p for p in data.purchases[shop] if p.sku == sku)
+    product = replace(data.products[sku], min_order_units=min_order)
+    return quantity(data.retailers[shop], purchase, product, estimate(purchase, left), stock, share)
+
+
+def test_low_product_gets_a_little_extra(data):
+    assert how_many(data, "P001") == (11, Basis.WITH_EXTRA)  # usually 9
+
+
+def test_extra_stops_at_the_maximum_days_of_stock(data, monkeypatch):
+    # He sells 0.4 a day, so 25 days is 10 units and 20 days is 8, which is below his usual 9.
+    monkeypatch.setattr(settings, "MAX_DAYS_OF_STOCK", 25)
+    assert how_many(data, "P001") == (10, Basis.WITH_EXTRA)
+    monkeypatch.setattr(settings, "MAX_DAYS_OF_STOCK", 20)
+    assert how_many(data, "P001") == (9, Basis.USUAL)
+
+
+def test_starts_from_expected_sales_when_usual_would_run_out(data, monkeypatch):
     # Modern Kirana Store takes 5 but sells about 8 between orders.
-    shop = data.retailers["R002"]
-    purchase = next(p for p in data.purchases["R002"] if p.sku == "P018")
-    assert quantity(shop, purchase, data.products["P018"], 77) == (8, Basis.UNTIL_NEXT_ORDER)
+    monkeypatch.setattr(settings, "EXTRA_WHEN_LOW", 0)
+    assert how_many(data, "P018", shop="R002") == (8, Basis.UNTIL_NEXT_ORDER)
 
 
-def test_offers_what_is_in_stock_when_there_is_not_enough(data):
-    shop, product = data.retailers["R003"], data.products["P001"]
-    purchase = next(p for p in data.purchases["R003"] if p.sku == "P001")
-    assert quantity(shop, purchase, product, 134) == (9, Basis.USUAL)
-    assert quantity(shop, purchase, product, 9) == (9, Basis.USUAL)
-    assert quantity(shop, purchase, product, 4) == (4, Basis.ALL_IN_STOCK)
+def test_product_he_still_has_gets_only_a_top_up(data):
+    # Set Wet Hair Gel: he usually takes 20 and has about 6 left.
+    assert how_many(data, "P014") == (14, Basis.TOP_UP)
+
+
+def test_suggests_no_more_than_the_fair_share_or_the_stock(data):
+    assert how_many(data, "P006", stock=13, share=5) == (5, Basis.FAIR_SHARE)
+    assert how_many(data, "P006", stock=4, share=4) == (4, Basis.ALL_IN_STOCK)
 
 
 def test_respects_the_minimum_order(data):
-    shop, product = data.retailers["R003"], replace(data.products["P001"], min_order_units=12)
-    purchase = next(p for p in data.purchases["R003"] if p.sku == "P001")
-    assert quantity(shop, purchase, product, 134)[0] == 12
-    assert quantity(shop, purchase, product, 11)[0] == 0
+    assert how_many(data, "P001", min_order=12)[0] == 12
+    assert how_many(data, "P001", min_order=12, share=3)[0] == 12
+    assert how_many(data, "P001", min_order=12, stock=11, share=11)[0] == 0
 
 
-def test_never_more_than_stock_and_never_less_than_usual_without_a_stock_limit(data, plans):
+def test_never_more_than_stock_and_less_than_usual_only_for_a_good_reason(data, plans):
     for shop, result in plans.items():
         purchases = {p.sku: p for p in data.purchases[shop]}
         for s in everything(result):
-            stock = data.stock_for(shop, s.product.sku)
             bought = purchases[s.product.sku]
             usual = (bought.last_quantity + bought.previous_quantity) / 2
-            assert 1 <= s.units <= stock
-            assert s.units >= usual or (s.units == stock and s.basis is Basis.ALL_IN_STOCK)
+            assert 1 <= s.units <= data.stock_for(shop, s.product.sku)
+            if s.basis not in (Basis.TOP_UP, Basis.FAIR_SHARE, Basis.ALL_IN_STOCK):
+                assert s.units >= usual
+
+
+def test_no_suggestion_overstocks_a_shop(plans):
+    for result in plans.values():
+        for s in everything(result):
+            lasts = (s.units + s.shelf.units_left) / s.shelf.daily_sales
+            assert s.units == 1 or lasts <= settings.MAX_DAYS_OF_STOCK + 1e-6
+
+
+def test_he_decides_unless_the_product_may_be_low(plans):
+    for result in plans.values():
+        assert not any(mention.sizes[0].he_decides for mention in result.lead)
+        for s in everything(result):
+            assert s.he_decides == (s.shelf.label is Label.FINE)
+
+
+def test_new_product_has_a_small_trial_ready(data, plans):
+    assert plans["R003"].trial_units == 3
+    for shop, result in plans.items():
+        assert 1 <= result.trial_units <= min(3, data.stock_for(shop, result.new_product.product.sku))
 
 
 def test_value_uses_the_billing_price(data, plans):
@@ -126,7 +165,7 @@ def test_new_product_is_always_the_last_name(plans):
 
 
 def test_skips_names_already_covered(data):
-    covered = {"Nihar Naturals Coconut Oil", "Set Wet Deodorant"}
+    covered = {"Saffola Gold", "Set Wet Deodorant"}
     assert plan(data, "R003").next_names(covered) == [
         "Saffola Honey", "Set Wet Hair Gel", "Livon Serum",
     ]
@@ -167,8 +206,9 @@ def test_lists_low_products_the_distributor_has_run_out_of(data, plans):
 def test_view(capsys):
     assert main(["r003"]) == 0
     output = capsys.readouterr().out
-    assert "Parachute Coconut Oil 500 ml: 9 units, ₹1,584" in output
-    assert "9 is usual quantity" in output
+    assert "Parachute Coconut Oil 500 ml: 11 units, ₹1,936" in output
+    assert "11 is a little extra, as there is plenty in stock" in output
+    assert "he decides (14 if he asks)" in output
     assert "Livon Serum (NEW for him, 50 ml" in output
     assert main(["R999"]) == 1
     assert "no shop R999" in capsys.readouterr().err

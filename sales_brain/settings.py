@@ -21,6 +21,21 @@ LOG_DIR = PROJECT_DIR / "logs"
 # The most product names the agent says at once. The list itself can be longer.
 NAMES_AT_ONCE = 3
 
+# How long the distributor's current stock must last, as we share it between shops. Marico's
+# data has no restocking dates, so this is our assumption.
+STOCK_MUST_LAST_DAYS = 14
+
+# A shop's fair share is at least this many days of its own sales, if there is enough stock.
+MIN_SHARE_DAYS = 7
+
+# Suggest this much extra of a low product, unless it would take the shop past the maximum
+# days of stock or past its fair share. Our assumptions.
+EXTRA_WHEN_LOW = 0.25
+MAX_DAYS_OF_STOCK = 45
+
+# How many of a new product to suggest, if he asks us. Our assumption.
+TRIAL_UNITS = 3
+
 # SKUs that have just been launched, such as ("P012",). They are suggested first, but only to
 # shops they suit. Marico's data has no launch dates, so this stays empty until we are told.
 NEW_LAUNCHES: tuple[str, ...] = ()

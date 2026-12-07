@@ -4,6 +4,7 @@ Run `python -m sales_brain.suggest R003` to see one shop's suggestions, or
 `python -m sales_brain.suggest R003 P001=20` to see them after the shopkeeper says 20 are left.
 """
 
+import math
 import sys
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from enum import Enum
 from sales_brain import logs, settings
 from sales_brain.cross_sell import NewProduct, pick_new_product
 from sales_brain.data import Data, DataError, Product, Purchase, Retailer, load
+from sales_brain.share import fair_shares
 from sales_brain.shelf import DAYS_IN_MONTH, Label, ShelfItem, read_arguments, shelf
 
 log = logs.build.getChild("suggest")
@@ -23,16 +25,26 @@ class Basis(Enum):
 
     USUAL = "usual quantity"
     UNTIL_NEXT_ORDER = "enough until the next usual order"
+    WITH_EXTRA = "a little extra, as there is plenty in stock"
+    TOP_UP = "what he usually needs, minus what he should have left"
+    FAIR_SHARE = "his fair share, as other shops need it too"
     ALL_IN_STOCK = "all the distributor has"
 
 
 @dataclass(frozen=True)
 class Suggestion:
+    """A product to bring up. `units` limits only us: he can order anything up to the stock."""
+
     product: Product
-    units: int
+    units: int  # if he_decides, say this only when he asks us how many
     value_inr: int
     basis: Basis
     shelf: ShelfItem  # if its label is "not sure", ask how much is left first
+
+    @property
+    def he_decides(self) -> bool:
+        """He still has enough for now, so ask him how many instead of suggesting a number."""
+        return self.shelf.label is Label.FINE
 
 
 @dataclass(frozen=True)
@@ -50,6 +62,7 @@ class Plan:
     lead: list[Mention]  # one at a time, with the size and quantity of the first size
     later: list[Mention]  # names only, up to 3 at once: use next_names()
     new_product: NewProduct | None  # comes last; he has never bought it
+    trial_units: int  # of the new product, to say only when he asks us how many
     out_of_stock: list[Product]  # needed before his next order, but the distributor has none
 
     @property
@@ -72,19 +85,34 @@ def _round(numerator: int, denominator: int) -> int:
     return (2 * numerator + denominator) // (2 * denominator)
 
 
-def quantity(shop: Retailer, purchase: Purchase, product: Product, stock: int) -> tuple[int, Basis]:
-    """The larger of the usual quantity and what lasts until the next order, up to stock."""
+def quantity(
+    shop: Retailer, purchase: Purchase, product: Product, item: ShelfItem, stock: int, share: int
+) -> tuple[int, Basis]:
+    """How many to suggest, up to the shop's fair share of the distributor's stock."""
     usual = _round(purchase.last_quantity + purchase.previous_quantity, 2)
     until_next = _round(purchase.monthly_average * shop.order_every_days, DAYS_IN_MONTH)
-    units, basis = max(
+    base, basis = max(
         (usual, Basis.USUAL), (until_next, Basis.UNTIL_NEXT_ORDER), key=lambda option: option[0]
     )
-    if units == 0:
+    if base == 0:
         return 0, basis
-    units = max(units, product.min_order_units)
     if stock < product.min_order_units:
         return 0, Basis.ALL_IN_STOCK
-    return (stock, Basis.ALL_IN_STOCK) if stock < units else (units, basis)
+
+    units = base
+    if item.label is Label.FINE:
+        units, basis = base - math.floor(item.units_left + 0.5), Basis.TOP_UP
+    else:
+        with_extra = math.floor(round(base * (1 + settings.EXTRA_WHEN_LOW), 6) + 0.5)
+        room = math.floor(round(item.daily_sales * settings.MAX_DAYS_OF_STOCK - item.units_left, 6))
+        if min(with_extra, room) > base:
+            units, basis = min(with_extra, room), Basis.WITH_EXTRA
+    units = max(units, product.min_order_units)
+
+    most = min(max(share, product.min_order_units), stock)
+    if units > most:
+        return most, Basis.ALL_IN_STOCK if most == stock else Basis.FAIR_SHARE
+    return units, basis
 
 
 def plan(
@@ -97,6 +125,8 @@ def plan(
     shop = data.retailers[retailer_id]
     purchases = {p.sku: p for p in data.purchases[retailer_id]}
 
+    shares = fair_shares(data, retailer_id, reported_left, today)
+
     low, soon, out_of_stock = [], [], []
     for item in shelf(data, retailer_id, reported_left, today):
         if item.label is Label.FINE and item.days_left > shop.order_every_days:
@@ -105,18 +135,20 @@ def plan(
         if stock == 0:
             out_of_stock.append(product)
             continue
-        units, basis = quantity(shop, purchases[item.sku], product, stock)
+        units, basis = quantity(shop, purchases[item.sku], product, item, stock, shares[item.sku])
         if units:
             suggestion = Suggestion(product, units, units * product.price_inr, basis, item)
-            (soon if item.label is Label.FINE else low).append(suggestion)
+            (soon if suggestion.he_decides else low).append(suggestion)
 
     soon.sort(key=lambda s: (s.shelf.days_left, s.product.sku))
     mentions = _by_name(_rank_low(low, shop) + soon)
     lead = _choose_lead(mentions, shop.typical_order_inr)
+    new = pick_new_product(data, retailer_id)
     result = Plan(
         lead=lead,
         later=mentions[len(lead) :],
-        new_product=pick_new_product(data, retailer_id),
+        new_product=new,
+        trial_units=min(settings.TRIAL_UNITS, shares[new.product.sku]) if new else 0,
         out_of_stock=out_of_stock,
     )
     log.debug(
@@ -154,7 +186,7 @@ def _choose_lead(mentions: list[Mention], typical_order_inr: int) -> list[Mentio
     lead, total = [], 0
     for mention in mentions[: settings.NAMES_AT_ONCE]:
         first = mention.sizes[0]
-        if first.shelf.label is Label.FINE or total >= typical_order_inr:
+        if first.he_decides or total >= typical_order_inr:
             break
         lead.append(mention)
         total += first.value_inr
@@ -162,10 +194,14 @@ def _choose_lead(mentions: list[Mention], typical_order_inr: int) -> list[Mentio
 
 
 def _sizes(suggestions: list[Suggestion]) -> str:
-    """For example "500 ml: 5 ready, likely low; 200 ml: 8 ready, not sure"."""
+    """For example "500 ml: likely low, suggest 6; 250 g: runs out ~01 Dec, he decides (14 if he asks)"."""
     return "; ".join(
-        f"{s.product.pack_size}: {s.units} ready, "
-        + (f"runs out ~{s.shelf.run_out_date:%d %b}" if s.shelf.label is Label.FINE else s.shelf.label.value)
+        f"{s.product.pack_size}: "
+        + (
+            f"runs out ~{s.shelf.run_out_date:%d %b}, he decides ({s.units} if he asks)"
+            if s.he_decides
+            else f"{s.shelf.label.value}, suggest {s.units}"
+        )
         for s in suggestions
     )
 
@@ -210,7 +246,7 @@ def main(arguments: list[str] | None = None) -> int:
     sizes = {mention.name: _sizes(mention.sizes) for mention in result.later}
     if result.new_product:
         new = result.new_product
-        sizes[new.product.name] = f"NEW for him, {new.product.pack_size}: {new.why.value}"
+        sizes[new.product.name] = f"NEW for him, {new.product.pack_size}: {new.why.value}, he decides ({result.trial_units} if he asks)"
     covered: set[str] = set()
     number = 2
     while names := result.next_names(covered):
