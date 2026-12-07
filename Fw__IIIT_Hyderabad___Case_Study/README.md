@@ -110,7 +110,7 @@ Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
 
 - **Technology:** language model, speech-to-text, text-to-speech, backend and data storage
 - **Call channel:** browser-based simulation or an approved telephony setup
-- **When to call:** how to combine purchase frequency, days since last order and preferred calling window
+- **When to call:** the two triggers are decided (see `Design Decisions.md`); still open is how much must be running low to make a call worthwhile
 - **What and how much to recommend:** the formula based on purchase history and stock
 - **Cross-selling:** how to choose the one relevant suggestion, and when to skip it
 - **Escalation:** what triggers a handover beyond complaints and direct requests for a human
