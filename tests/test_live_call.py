@@ -98,3 +98,98 @@ def test_update_shelf_never_crashes_on_a_bad_request(call):
         assert call.update_shelf("P001", wrong) == {"status": "ask_pieces"}
     assert call.update_shelf("P001", 5.0)["status"] == "enough"  # 12.5 days
     assert call._left == {"P001": 5}
+
+
+def test_set_item_adds_changes_and_removes(call):
+    assert call.set_item("P001", 10) == {
+        "status": "ok", "sku": "P001", "product": "Parachute Coconut Oil", "pack_size": "500 ml",
+        "units": 10, "price_inr": 176, "value_inr": 1760, "order_total_inr": 1760,
+    }
+    assert call.set_item("P001", 15)["units"] == 15  # the new total, not 10 + 15
+    assert call.set_item("P010", 8)["order_total_inr"] == 15 * 176 + 8 * 280
+    assert call.set_item("P001", 0)["order_total_inr"] == 8 * 280
+    assert call.set_item("P001", 0)["status"] == "not_in_order"
+    assert call._order == {"P010": 8}
+
+
+def test_set_item_accepts_more_than_the_fair_share(call):
+    # We would suggest 5 Saffola Gold, but 13 are in stock, so he can have them.
+    assert call.set_item("P006", 13)["status"] == "ok"
+
+
+def test_set_item_never_goes_over_the_stock(call):
+    call.set_item("P001", 10)
+    answer = call.set_item("P001", 500)
+    assert (answer["status"], answer["available_units"], answer["units"]) == ("not_enough_stock", 134, 10)
+    assert call._order == {"P001": 10}
+
+
+def test_set_item_out_of_stock_offers_an_alternative(data):
+    call = LiveCall(with_stock(data, P001=0), "R003", "test-call")
+    answer = call.set_item("P001", 10)
+    assert answer["status"] == "out_of_stock"
+    assert answer["alternative"]["product"] == "Parachute Coconut Oil"
+    assert call._order == {}
+
+
+@pytest.mark.parametrize("unit", ["box", "boxes", "carton", "peti", "case", "", "few"])
+def test_set_item_never_guesses_a_box(call, unit):
+    assert call.set_item("P001", 2, unit)["status"] == "ask_pieces"
+    assert call._order == {}
+
+
+@pytest.mark.parametrize(
+    ("sku", "quantity", "unit", "units"),
+    [
+        ("P006", 10, "litre", 10),  # Marico's rule for Saffola Gold 1 litre
+        ("P007", 10, "litres", 2),
+        ("P001", 2, "Litre", 4),
+        ("P010", 3, "kg", 3),
+        ("P001", 1, "dozen", 12),
+        ("P001", 0.5, "dozen", 6),
+        ("P011", 12, "sachets", 12),
+        ("P001", 5.0, "bottles", 5),
+    ],
+)
+def test_set_item_understands_units(call, sku, quantity, unit, units):
+    assert call.set_item(sku, quantity, unit)["units"] == units
+
+
+def test_set_item_asks_when_the_amount_does_not_fit_the_pack(call):
+    assert call.set_item("P007", 12, "litre")["status"] == "ask_pieces"  # 5-litre packs
+    assert call.set_item("P001", 2, "kg")["status"] == "ask_pieces"  # sold in ml
+
+
+def test_set_item_checks_an_unusual_quantity_once(call):
+    # He usually takes 9, so anything over 27 is unusual.
+    assert call.set_item("P001", 27)["status"] == "ok"
+    answer = call.set_item("P001", 90)
+    assert (answer["status"], answer["heard_units"], answer["units"]) == ("check_quantity", 90, 27)
+    assert call.set_item("P001", 90)["units"] == 90  # he said yes
+
+
+def test_set_item_checks_again_if_the_unusual_quantity_is_different(call):
+    assert call.set_item("P001", 90)["status"] == "check_quantity"
+    assert call.set_item("P001", 99)["status"] == "check_quantity"
+    assert call.set_item("P001", 9)["status"] == "ok"
+    assert call.set_item("P001", 99)["status"] == "check_quantity"
+
+
+def test_set_item_never_crashes_on_a_bad_request(call):
+    assert call.set_item("P999", 5) == {"status": "unknown_product"}
+    for wrong in (-1, 2.5, "5", None, True, float("nan"), float("inf")):
+        assert call.set_item("P001", wrong)["status"] == "ask_pieces"
+    assert call.set_item("P001", 5, None)["status"] == "ask_pieces"
+    assert call._order == {}
+
+
+def test_same_as_last_time(call):
+    answer = call.same_as_last_time("P001")
+    assert (answer["status"], answer["units"]) == ("ok", 6)
+    assert call.same_as_last_time("P013") == {"status": "never_bought"}
+    assert call.same_as_last_time("P999") == {"status": "unknown_product"}
+
+
+def test_same_as_last_time_still_checks_stock(data):
+    answer = LiveCall(with_stock(data, P001=4), "R003", "test-call").same_as_last_time("P001")
+    assert (answer["status"], answer["available_units"]) == ("not_enough_stock", 4)

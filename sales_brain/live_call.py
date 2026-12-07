@@ -10,8 +10,11 @@ from datetime import date
 
 from sales_brain import logs, settings
 from sales_brain.data import Data, Product
-from sales_brain.products import Match, alternative, search
+from sales_brain.products import UNITS, Match, alternative, pack_amount, search
 from sales_brain.suggest import plan
+
+# Ways he may count single units. A box isn't here, because we aren't told what a box holds.
+PIECES = {"piece", "pack", "packet", "bottle", "pouch", "jar", "tin", "sachet", "unit"}
 
 
 class LiveCall:
@@ -24,6 +27,8 @@ class LiveCall:
         self._today = today
         self._purchases = {p.sku: p for p in data.purchases[retailer_id]}
         self._left: dict[str, int] = {}  # what he has told us is left, by SKU
+        self._order: dict[str, int] = {}  # units by SKU, in the order he asked for them
+        self._asked_to_check: tuple[str, int] | None = None  # the unusual quantity we repeated
 
     def find_product(self, words: str) -> dict:
         """Find what he means, with price and stock. `words` are in English letters.
@@ -69,6 +74,79 @@ class LiveCall:
             answer = {"status": "enough"}
         return self._done("update_shelf", answer, **asked)
 
+    def set_item(self, sku: str, quantity: float, unit: str = "piece") -> dict:
+        """Add a product to the order or change its quantity. `quantity` is the new total, and
+        0 removes it. `unit` is the word he used: piece, dozen, litre, kg, box and so on.
+
+        ok: say the product and `units`. Otherwise the order has not changed:
+        ask_pieces: ask how many pieces he wants. out_of_stock: offer the alternative once.
+        not_enough_stock: say how many are available and ask if that works. check_quantity:
+        repeat the number, and if he says yes, send the same request again.
+        """
+        asked = {"sku": sku, "quantity": quantity, "unit": unit}
+        return self._done("set_item", self._set_item(sku, quantity, unit), **asked)
+
+    def same_as_last_time(self, sku: str) -> dict:
+        """Order the quantity he took last time. Say `units` aloud so he can correct it.
+
+        never_bought: ask how many he wants. Otherwise the answer is the same as for set_item.
+        """
+        if sku in self._purchases and self._purchases[sku].last_quantity > 0:
+            answer = self._set_item(sku, self._purchases[sku].last_quantity, "piece")
+        else:
+            answer = {"status": "never_bought" if sku in self._data.products else "unknown_product"}
+        return self._done("same_as_last_time", answer, sku=sku)
+
+    def _set_item(self, sku: str, quantity: float, unit: str) -> dict:
+        product = self._data.products.get(sku)
+        if product is None:
+            return {"status": "unknown_product"}
+        units = _to_units(product, quantity, unit)
+        if units is None:
+            return {"status": "ask_pieces"} | self._line(sku)
+        if units == 0:
+            was_ordered = self._order.pop(sku, None) is not None
+            return {"status": "ok" if was_ordered else "not_in_order"} | self._line(sku)
+
+        stock = self._stock(sku)
+        if stock < product.min_order_units:
+            return {"status": "out_of_stock"} | self._line(sku) | self._instead_of(product)
+        if units > stock:
+            return {"status": "not_enough_stock", "available_units": stock} | self._line(sku)
+        if units < product.min_order_units:
+            return {"status": "below_minimum", "minimum_units": product.min_order_units} | self._line(sku)
+        if self._is_unusual(sku, units) and self._asked_to_check != (sku, units):
+            self._asked_to_check = (sku, units)
+            return {"status": "check_quantity", "heard_units": units} | self._line(sku)
+
+        self._asked_to_check = None
+        self._order[sku] = units
+        return {"status": "ok"} | self._line(sku)
+
+    def _is_unusual(self, sku: str, units: int) -> bool:
+        """Far more than he usually takes. We can't tell for products he has never bought."""
+        bought = self._purchases.get(sku)
+        if bought is None:
+            return False
+        usual = (bought.last_quantity + bought.previous_quantity) / 2
+        return units > settings.UNUSUAL_TIMES * max(usual, 1)
+
+    def _line(self, sku: str) -> dict:
+        """What the order now has for one product, and the order total."""
+        product, units = self._data.products[sku], self._order.get(sku, 0)
+        return {
+            "sku": sku,
+            "product": product.name,
+            "pack_size": product.pack_size,
+            "units": units,
+            "price_inr": product.price_inr,
+            "value_inr": units * product.price_inr,
+            "order_total_inr": self._total(),
+        }
+
+    def _total(self) -> int:
+        return sum(units * self._data.products[sku].price_inr for sku, units in self._order.items())
+
     def _stock(self, sku: str) -> int:
         return self._data.stock_for(self.shop.id, sku)
 
@@ -99,3 +177,26 @@ class LiveCall:
 def _is_whole(value) -> bool:
     """True for 5 and 5.0, which is how JSON may give a whole number."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value // 1
+
+
+def _to_units(product: Product, quantity: float, unit: str) -> int | None:
+    """Turn what he said into sellable units, or None if we would have to guess."""
+    if not isinstance(quantity, (int, float)) or isinstance(quantity, bool) or not isinstance(unit, str):
+        return None
+    if not 0 <= quantity < 1_000_000:  # also false for "not a number"
+        return None
+    unit = unit.strip().lower()
+    unit = unit if unit in UNITS else unit.removesuffix("s")
+    if unit in PIECES:
+        units = quantity
+    elif unit in ("dozen", "darjan"):
+        units = quantity * 12
+    elif unit in UNITS:  # 10 litres of a 1-litre pack is 10 units
+        kind, times = UNITS[unit]
+        pack_kind, pack = pack_amount(product)
+        if kind != pack_kind:
+            return None
+        units = quantity * times / pack
+    else:
+        return None
+    return int(units) if _is_whole(units) else None

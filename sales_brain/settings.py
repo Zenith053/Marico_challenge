@@ -33,6 +33,9 @@ MIN_SHARE_DAYS = 7
 EXTRA_WHEN_LOW = 0.25
 MAX_DAYS_OF_STOCK = 45
 
+# If he asks for more than this many times his usual quantity, check that we heard it right.
+UNUSUAL_TIMES = 3
+
 # How many of a new product to suggest, if he asks us. Our assumption.
 TRIAL_UNITS = 3
 
