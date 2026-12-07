@@ -24,7 +24,7 @@ We call a shop on **whichever of these comes first**:
 - Delivery time: 2 days
 - Buffer: 20% of the usual gap
 
-**Still to decide:** how much must be running low to make a call worthwhile.
+How much must be running low to make a call worthwhile is in decision 8.
 
 ## 2. How we estimate what a shop has left
 
@@ -247,3 +247,36 @@ Distributor stock and do-not-call requests also go into the database, because ca
 3. When he confirms, save the order, reduce the stock and update his history together, so they can't disagree.
 
 **Why:** without it, the agent would forget everything after each call, and two shops could be sold the same stock. The brief allows Excel, CSV or lightweight databases, so this is our choice. SQLite is free, needs no server and comes with Python.
+
+## 8. Who to call today, and in what order
+
+**Decided:** 7 December 2026
+
+Decision 1 says why we call a shop. This one turns that into a daily call list.
+
+1. **Leave out** shops marked do-not-call.
+2. **Let him rest** for a quarter of his usual gap after an order.
+3. **Call him if** either is true:
+   - His likely low products are worth at least **a quarter of his typical order**. We count his usual quantity of each, and only products the distributor has in stock.
+   - He is overdue for an order (decision 1).
+4. **Choose up to 20 shops a day**, those with the most sales at risk first. Sales at risk is the value of his low products, up to his typical order.
+5. **Call in his preferred time slot**, most sales at risk first within each slot. Shops over the limit are considered again the next day.
+
+**Example, Friends Provisions:** his typical order is ₹4,813 and he orders every 12 days. We leave him alone for 3 days after an order, then call once his low products are worth about ₹1,200. Parachute 500 ml alone (₹1,584) is enough.
+
+**To be added with call memory (step 7):** callbacks he asked for go first, at the time he chose, and we wait 3 days after a "no".
+
+**Why a quarter:** we first planned to wait until low products were worth half a typical order, with a rest of half the usual gap. We compared the options in a 6-month simulation:
+
+| | Half | **Quarter (chosen)** | Purely availability |
+|---|---|---|---|
+| Products on the shelf | 83.5% | **87.3%** | 92.3% |
+| Deliveries per shop per month | 2.3 | **3.2** | 10.4 |
+| Average value per delivery | ₹7,600 | **₹5,800** | ₹1,850 |
+| Calls per day | 10 | **14** | 62 |
+
+"Purely availability" calls up to a week before anything runs low, with no rest, and refuses orders above his fair share. It keeps the most products on the shelf, but needs over 3 times as many deliveries as our choice. How often we call made the difference. Refusing orders added almost nothing (83.6% against 83.5%).
+
+**Why 20 a day:** many shops are due at the start. In the simulation, 20 calls a day cleared them in about two weeks and did as well as having no limit. With 12 a day, shops were still waiting after 6 months.
+
+**How far to trust this:** the simulation uses assumed answers, not real calls. When we suggest a number, 30% of shopkeepers accept it, 60% ask for more and 10% settle in between. The distributor is restocked weekly with enough stock. About 30% of the products ordered would last over 45 days, partly because shopkeepers ask for more. We don't know the cost of a delivery, so we can't say which option makes the most profit.

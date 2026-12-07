@@ -2,7 +2,7 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the sales brain. Steps 1 to 4 of 7 are done; step 5 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** building the sales brain. Steps 1 to 5 of 7 are done; step 6 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
@@ -12,8 +12,8 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 2. Shelf estimate | Stock left and days until it runs out, per product | Nihar 200 ml at Friends Provisions shows about 1 left | **Done** |
 | 3. Suggested order | Quantity per item, based on the shop's needs and fair share of the distributor's stock, with a reason | Friends Provisions shows 11 Parachute 500 ml (₹1,936) and 5 Saffola Gold 1 litre | **Done** |
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | **Done** |
-| 5. Call list | Who to call today, in which slot and order | The 3 do-not-call shops never appear | **Next** |
-| 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | To do |
+| 5. Call list | Who to call today, in which slot and order | 20 shops today, and the 3 do-not-call shops never appear | **Done** |
+| 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Next** |
 | 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | To do |
 
 ## Surprise scenarios in the final demo
@@ -111,7 +111,6 @@ Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
 
 - **Technology:** language model, speech-to-text, text-to-speech and backend (data storage is decided, see `Design Decisions.md`)
 - **Call channel:** browser-based simulation or an approved telephony setup
-- **When to call:** the two triggers are decided (see `Design Decisions.md`); still open is how much must be running low to make a call worthwhile
 - **What and how much to recommend:** decided (see `Design Decisions.md`); still open is the agent's exact wording
 - **Escalation:** what triggers a handover beyond complaints and direct requests for a human
 - **Regional languages:** which one or two to add after Hindi and English
