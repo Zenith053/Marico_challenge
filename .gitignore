@@ -1,0 +1,15 @@
+# Logs: may contain what shopkeepers said on calls
+logs/
+
+# Passwords and API keys
+.env
+.env.*
+!.env.example
+
+# Created automatically
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Temporary files from LibreOffice
+.~lock.*#
