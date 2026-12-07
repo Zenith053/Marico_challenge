@@ -85,7 +85,6 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 **Wording**
 
 - Give one number with a true reason. Don't compare it with last time ("you took 5, take 8 now?").
-- Never claim something untrue, such as "only a few left" when there is plenty.
 - If he asks what he took last time, tell him.
 
 **His answer**
