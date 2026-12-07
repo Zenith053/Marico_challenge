@@ -8,3 +8,9 @@ DATA_FILE = PROJECT_DIR / "Fw__IIIT_Hyderabad___Case_Study" / "Marico_Synthetic_
 
 # The stock snapshot is from this date, so all calculations treat it as today.
 TODAY = date(2026, 11, 20)
+
+# Days between placing an order and the goods arriving. Our assumption.
+DELIVERY_DAYS = 2
+
+# Real sales could be this much slower or faster than the monthly average. Our assumption.
+SALES_MARGIN = 0.20

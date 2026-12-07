@@ -25,3 +25,26 @@ We call a shop on **whichever of these comes first**:
 - Buffer: 20% of the usual gap
 
 **Still to decide:** how much must be running low to make a call worthwhile.
+
+## 2. How we estimate what a shop has left
+
+**Decided:** 7 December 2026
+
+Stock left = last order quantity − (daily sales × days since that order), never below zero.
+
+Sales may be slower or faster than average, so each product gets one of three labels. "Low" means it will be gone before a delivery could arrive.
+
+| Label | Meaning | What the agent does |
+|---|---|---|
+| **Likely low** | Low even if sales were slower | Leads with it |
+| **Not sure** | Low only if sales were normal or faster | Asks how much is left |
+| **Fine** | Not low even if sales were faster | Doesn't bring it up as a refill |
+
+If the shopkeeper tells us how much is left, that replaces our estimate.
+
+**Why:** we can't see the shelf. The labels let the agent sound confident only when the data supports it.
+
+**Starting values (our assumptions, can be changed)**
+
+- Slower/faster sales: 20%
+- Delivery time: 2 days, as in decision 1

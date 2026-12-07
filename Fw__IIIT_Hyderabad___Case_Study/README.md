@@ -2,15 +2,15 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the sales brain. Step 1 of 7 is done; step 2 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** building the sales brain. Steps 1 and 2 of 7 are done; step 3 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
 | Step | What we build | How to check it | Status |
 |---|---|---|---|
 | 1. Data loader | Reads the sheets and reports missing or mismatched data | 100 shops, 20 products, 1,000 purchase records, 200 stock records | **Done** |
-| 2. Shelf estimate | Stock left and days until it runs out, per product | Nihar 200 ml at Friends Provisions shows about 1 left | **Next** |
-| 3. Suggested order | Quantity per item, capped at distributor stock, with a reason | Parachute 500 ml shows 5 units, ₹880 | To do |
+| 2. Shelf estimate | Stock left and days until it runs out, per product | Nihar 200 ml at Friends Provisions shows about 1 left | **Done** |
+| 3. Suggested order | Quantity per item, capped at distributor stock, with a reason | Parachute 500 ml shows 5 units, ₹880 | **Next** |
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | To do |
 | 5. Call list | Who to call today, in which slot and order | The 3 do-not-call shops never appear | To do |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | To do |
