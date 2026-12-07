@@ -16,6 +16,33 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Next** |
 | 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | To do |
 
+### Agreed rules still to build
+
+The reasons are in `Design Decisions.md`. The numbers we assumed are in `sales_brain/settings.py`.
+
+**Step 6, live checks**
+
+- Tools: `update_shelf`, `find_product`, `set_item`, `read_order`, `confirm_order`, `log_outcome`. Each call is locked to one shop.
+- Accept his number up to the distributor's stock. If he wants more, say how many are available and ask if that works. Never promise a restocking date.
+- "Same as last time": use his last quantity and say it aloud.
+- More than 3 times his usual quantity: repeat it once to check we heard it correctly.
+- Unclear number or unit ("a few more", "2 boxes"): ask for the number of pieces.
+
+**Step 7, call memory**
+
+- Tables: `shop_products`, `suggestions`, `orders`, `order_items`, `calls`, `follow_ups`, plus stock and do-not-call requests.
+- Save each answer as it happens. When he confirms, save the order, stock and history together.
+- New products go from new to trial (he said yes once) to regular (ordered twice). On the call after a trial order, ask how it sold instead of offering another new product. If it isn't selling, don't push it again.
+- Don't repeat a refused new product for the next 3 calls.
+- Callbacks he asked for go first, at the time he chose. After a "no", wait 3 days.
+
+**Agent's conversation**
+
+- Give one number with a true reason. Don't compare it with last time unless he asks.
+- Don't repeat names already covered, and say a name once even if he needs two sizes.
+- Skip the new product if he's busy, complaining or not ordering.
+- At "bas", mention the new product once if he hasn't heard it (review later), then read back the order and ask him to confirm.
+
 ## Surprise scenarios in the final demo
 
 In the final demo, we get **three randomly selected scenarios** we haven't been told about in advance, and the agent must handle them live. The brief (Part E, section 6) lists these six:
