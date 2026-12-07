@@ -10,7 +10,7 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 |---|---|---|---|
 | 1. Data loader | Reads the sheets and reports missing or mismatched data | 100 shops, 20 products, 1,000 purchase records, 200 stock records | **Done** |
 | 2. Shelf estimate | Stock left and days until it runs out, per product | Nihar 200 ml at Friends Provisions shows about 1 left | **Done** |
-| 3. Suggested order | Quantity per item, capped at distributor stock, with a reason | Parachute 500 ml shows 5 units, ₹880 | **Next** |
+| 3. Suggested order | Quantity per item, capped at distributor stock, with a reason | Parachute 500 ml at Friends Provisions shows 9 units, ₹1,584 | **Next** |
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | To do |
 | 5. Call list | Who to call today, in which slot and order | The 3 do-not-call shops never appear | To do |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | To do |
@@ -111,7 +111,7 @@ Source: `Marico_Synthetic_Data.xlsx`. All records are fictional.
 - **Technology:** language model, speech-to-text, text-to-speech, backend and data storage
 - **Call channel:** browser-based simulation or an approved telephony setup
 - **When to call:** the two triggers are decided (see `Design Decisions.md`); still open is how much must be running low to make a call worthwhile
-- **What and how much to recommend:** the formula based on purchase history and stock
+- **What and how much to recommend:** decided (see `Design Decisions.md`); still open is when to lead with fewer than 3 products
 - **Cross-selling:** how to choose the one relevant suggestion, and when to skip it
 - **Escalation:** what triggers a handover beyond complaints and direct requests for a human
 - **Regional languages:** which one or two to add after Hindi and English

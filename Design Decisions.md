@@ -68,3 +68,34 @@ When the agent is live, the build log keeps only warnings and errors. Build mess
 
 - Live log: a new file each day, with 30 days of older files kept
 - Build log: a new file after about 2 MB, with the last 3 older files kept
+
+## 4. What to suggest and how much
+
+**Decided:** 7 December 2026
+
+**Quantity:** suggest the **larger** of these two, up to the distributor's available stock:
+
+- **Until next order:** daily sales × usual gap between orders
+- **Usual quantity:** average of the last two orders
+
+We don't suggest less than the shop's usual quantity unless the distributor has less in stock. If the product is out of stock, we don't suggest it. If the shopkeeper tells us he has plenty, we don't push it.
+
+**Products:** lead with up to 3, choosing the highest-value ones that are likely low or not sure. For "not sure" products, ask how much is left first (decision 2).
+
+**Wording**
+
+- Give one number with a true reason. Don't compare it with last time ("you took 5, take 8 now?").
+- Never claim something untrue, such as "only a few left" when there is plenty.
+- If he asks what he took last time, tell him.
+
+**His answer**
+
+- We suggest a number once. His number is final, whether smaller or larger: say okay, note it and ask if he wants anything else.
+- No bargaining over quantity, and never invent or promise a discount.
+- If there isn't enough stock, say how many are available and ask if that works.
+- If the number or unit is unclear ("a few more", "2 boxes"), ask for the exact number of pieces.
+- When he says that's all, stop suggesting, read back the order and ask him to confirm.
+
+**Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no suggestion would leave a shop with more than 45 days of stock.
+
+**Still to decide:** when to lead with fewer than 3 products, for shops where 3 would go far above their typical order.
