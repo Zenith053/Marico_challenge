@@ -61,3 +61,40 @@ def test_find_product_not_found(call):
     assert call.find_product("Dove soap") == {
         "status": "not_found", "products": [], "not_understood": ["dove", "soap"],
     }
+
+
+def test_update_shelf_uses_his_count(call):
+    # Parachute 500 ml: he sells 0.4 a day and orders every 12 days.
+    assert call.update_shelf("P001", 0) == {
+        "status": "low", "suggest_units": 11, "reason": "a little extra, as there is plenty in stock",
+    }
+    assert call.update_shelf("P001", 4) == {
+        "status": "he_decides", "if_he_asks_units": 5,
+        "reason": "what he usually needs, minus what he should have left",
+    }
+    assert call.update_shelf("P001", 20) == {"status": "enough"}
+
+
+def test_update_shelf_suggests_his_fair_share(call):
+    assert call.update_shelf("P006", 0)["suggest_units"] == 5
+
+
+def test_update_shelf_remembers_earlier_counts(call):
+    call.update_shelf("P001", 20)
+    call.update_shelf("P010", 0)
+    assert call._left == {"P001": 20, "P010": 0}
+
+
+def test_update_shelf_when_the_distributor_has_none(data):
+    answer = LiveCall(with_stock(data, P001=0), "R003", "test-call").update_shelf("P001", 0)
+    assert answer["status"] == "out_of_stock"
+    assert answer["alternative"]["product"] == "Parachute Coconut Oil"
+
+
+def test_update_shelf_never_crashes_on_a_bad_request(call):
+    assert call.update_shelf("P999", 5) == {"status": "unknown_product"}
+    assert call.update_shelf("P013", 5) == {"status": "never_bought"}
+    for wrong in (-1, 2.5, "5", None, True, float("nan"), float("inf")):
+        assert call.update_shelf("P001", wrong) == {"status": "ask_pieces"}
+    assert call.update_shelf("P001", 5.0)["status"] == "enough"  # 12.5 days
+    assert call._left == {"P001": 5}
