@@ -74,7 +74,8 @@ def test_value_uses_the_billing_price(data, plans):
 def test_at_most_three_of_each_and_no_product_twice(plans):
     for result in plans.values():
         names = [s.product.name for s in everything(result)]
-        assert len(result.lead) <= 3 and len(result.reminders) <= 3
+        assert len(result.lead) <= 3
+        assert len(result.reminders) + bool(result.new_product) <= 3
         assert len(names) == len(set(names))
 
 
@@ -112,5 +113,6 @@ def test_view(capsys):
     output = capsys.readouterr().out
     assert "Parachute Coconut Oil 500 ml: 9 units, ₹1,584" in output
     assert "9 is usual quantity" in output
+    assert "Livon Serum 50 ml (NEW for him" in output
     assert main(["R999"]) == 1
     assert "no shop R999" in capsys.readouterr().err

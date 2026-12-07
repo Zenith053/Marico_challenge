@@ -19,5 +19,10 @@ SALES_MARGIN = 0.20
 LOG_DIR = PROJECT_DIR / "logs"
 
 # Products the agent suggests with a quantity, then names only when asking "anything else?".
+# One of those names is a new product, if there is a suitable one.
 MAX_LEAD_PRODUCTS = 3
 MAX_REMINDERS = 3
+
+# SKUs that have just been launched, such as ("P012",). They are suggested first, but only to
+# shops they suit. Marico's data has no launch dates, so this stays empty until we are told.
+NEW_LAUNCHES: tuple[str, ...] = ()

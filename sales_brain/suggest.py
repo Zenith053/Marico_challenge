@@ -1,4 +1,4 @@
-"""Decides what to suggest to a shop and how much (decision 4 in Design Decisions.md).
+"""Decides what to suggest to a shop and how much (decisions 4 and 6 in Design Decisions.md).
 
 Run `python -m sales_brain.suggest R003` to see one shop's suggestions, or
 `python -m sales_brain.suggest R003 P001=20` to see them after the shopkeeper says 20 are left.
@@ -10,6 +10,7 @@ from datetime import date
 from enum import Enum
 
 from sales_brain import logs, settings
+from sales_brain.cross_sell import NewProduct, pick_new_product
 from sales_brain.data import Data, DataError, Product, Purchase, Retailer, load
 from sales_brain.shelf import DAYS_IN_MONTH, Label, ShelfItem, read_arguments, shelf
 
@@ -39,6 +40,7 @@ class Plan:
 
     lead: list[Suggestion]  # suggest these one at a time, with the quantity
     reminders: list[Suggestion]  # only name these when asking "anything else?"
+    new_product: NewProduct | None  # name this with the reminders; he has never bought it
     out_of_stock: list[Product]  # running low, but the distributor has none
 
     @property
@@ -90,9 +92,12 @@ def plan(
 
     ranked = _one_size_each(_preferred_brand_first(options, shop))
     lead = _until_typical_order(ranked[: settings.MAX_LEAD_PRODUCTS], shop.typical_order_inr)
+    new_product = pick_new_product(data, retailer_id)
+    reminder_places = settings.MAX_REMINDERS - (1 if new_product else 0)
     result = Plan(
         lead=lead,
-        reminders=ranked[len(lead) : len(lead) + settings.MAX_REMINDERS],
+        reminders=ranked[len(lead) : len(lead) + reminder_places],
+        new_product=new_product,
         out_of_stock=out_of_stock,
     )
     log.debug(
@@ -168,7 +173,13 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"  Total ₹{result.lead_value_inr:,} (typical order ₹{shop.typical_order_inr:,})")
 
     print("\nThen ask \"anything else?\" and name:")
-    print("  " + (", ".join(s.product.name for s in result.reminders) or "nothing more"))
+    for s in result.reminders:
+        print(f"  {s.product.name} (he buys it, {s.shelf.label.value})")
+    if result.new_product:
+        new = result.new_product
+        print(f"  {new.product.name} {new.product.pack_size} (NEW for him: {new.why.value})")
+    if not result.reminders and not result.new_product:
+        print("  nothing more")
     if result.out_of_stock:
         names = ", ".join(f"{p.name} {p.pack_size}" for p in result.out_of_stock)
         print(f"\nRunning low, but the distributor has none: {names}")

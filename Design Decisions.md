@@ -87,7 +87,7 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 - Stop once the total reaches his typical order value, but always suggest at least one.
 - For "not sure" products, ask how much is left first (decision 2).
 
-**At "Aur kuch?" (anything else?):** mention up to 3 more low products that he usually buys, **by name only, with no quantity**. If he wants one, ask how many.
+**At "Aur kuch?" (anything else?):** mention up to 3 more low products that he usually buys, **by name only, with no quantity**. If he wants one, ask how many. One of the 3 places goes to a new product (decision 6).
 
 **Wording**
 
@@ -129,3 +129,22 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 - Lock each call to one shop. The AI doesn't choose the shop ID, so it can't reveal another shop's history by mistake.
 
 **Why:** our own code is fast (about 0.08 ms to prepare a shop's suggestions). We expect most of the delay to come from the AI and speech services, and each tool call usually adds another trip to the AI.
+
+## 6. Suggest one new product on every order call
+
+**Decided:** 7 December 2026
+
+On every call where he is ordering, we mention one product he has never bought. It takes one of the 3 places at "Aur kuch?" and is mentioned by name only.
+
+**It must be relevant:**
+
+1. He has never bought it, and it's in stock. Another size of something he already buys doesn't count as new.
+2. It's in a category he already buys. For example, we wouldn't offer hair gel to a shop that only buys food.
+
+**If several fit, choose in this order:** new launch, Marico's hint (`Cross_Sell_Opportunity`), preferred brand, then the category he spends most on. If there's still a tie, choose the cheapest pack, because it's the easiest to try.
+
+**When to skip it:** he's busy, complaining or doesn't want to order.
+
+**New launches:** Marico's data has no launch dates, so we keep a list in the settings file. It's empty until Marico tells us what is new.
+
+**Why not embeddings?** We considered matching products to shops with cosine similarity, and tested it by hiding one product each shop buys and checking whether similarity could find it. It scored 0.50 to 0.51, where 0.50 is a random guess. The purchases in this synthetic data look random, so there is no pattern to learn. Similarity also tends to pick other sizes of the same product. With only 20 products, the category rule is simpler and easy to explain. We tested simple word and category vectors, not an AI embedding model. Embeddings are worth trying again with a larger catalogue and real sales data.
