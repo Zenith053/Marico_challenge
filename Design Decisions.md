@@ -80,7 +80,14 @@ When the agent is live, the build log keeps only warnings and errors. Build mess
 
 We don't suggest less than the shop's usual quantity unless the distributor has less in stock. If the product is out of stock, we don't suggest it. If the shopkeeper tells us he has plenty, we don't push it.
 
-**Products:** lead with up to 3, choosing the highest-value ones that are likely low or not sure. For "not sure" products, ask how much is left first (decision 2).
+**Products to lead with:** up to 3 that are likely low or not sure, each with a quantity.
+
+- Start with one of his preferred brands, if one is low. After that, the highest value comes first.
+- Suggest only one size of each product.
+- Stop once the total reaches his typical order value, but always suggest at least one.
+- For "not sure" products, ask how much is left first (decision 2).
+
+**At "Aur kuch?" (anything else?):** mention up to 3 more low products that he usually buys, **by name only, with no quantity**. If he wants one, ask how many.
 
 **Wording**
 
@@ -97,4 +104,4 @@ We don't suggest less than the shop's usual quantity unless the distributor has 
 
 **Why:** we want to increase sales without being pushy. In our test on the 97 shops we can call, "until next order" alone suggested far too little for our best customers, because shops don't buy every product in every order. Taking the larger number raised 78 of 656 suggestions by 1 to 3 units, and no suggestion would leave a shop with more than 45 days of stock.
 
-**Still to decide:** when to lead with fewer than 3 products, for shops where 3 would go far above their typical order.
+**Still to decide:** the exact wording, including how to bring up the extra products at "Aur kuch?".

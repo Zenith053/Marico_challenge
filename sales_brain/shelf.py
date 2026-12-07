@@ -118,9 +118,12 @@ def _reported(text: str) -> tuple[str, int]:
     return sku.upper(), int(units)
 
 
-def main(arguments: list[str] | None = None) -> int:
+def read_arguments(
+    command: str, description: str, arguments: list[str] | None
+) -> tuple[str, dict[str, int]]:
+    """Read a shop ID, and what the shopkeeper says is left, from the command line."""
     parser = argparse.ArgumentParser(
-        prog="python -m sales_brain.shelf", description="Show what a shop probably has left."
+        prog=f"python -m sales_brain.{command}", description=description
     )
     parser.add_argument("shop", type=str.upper, help="shop ID, such as R003")
     parser.add_argument(
@@ -128,20 +131,25 @@ def main(arguments: list[str] | None = None) -> int:
         help="what the shopkeeper says is left, such as P017=5",
     )
     options = parser.parse_args(arguments)
+    return options.shop, dict(options.told)
+
+
+def main(arguments: list[str] | None = None) -> int:
+    shop_id, told = read_arguments("shelf", "Show what a shop probably has left.", arguments)
     logs.start()
-    log.info("Showing shelf for %s, shopkeeper told us %s", options.shop, dict(options.told))
+    log.info("Showing shelf for %s, shopkeeper told us %s", shop_id, told)
 
     try:
         data = load()
-        if options.shop not in data.retailers:
-            raise ValueError(f"There is no shop {options.shop}")
-        items = shelf(data, options.shop, dict(options.told))
+        if shop_id not in data.retailers:
+            raise ValueError(f"There is no shop {shop_id}")
+        items = shelf(data, shop_id, told)
     except (DataError, OSError, ValueError) as problem:
         log.error("%s", problem)
         print(problem, file=sys.stderr)
         return 1
 
-    shop = data.retailers[options.shop]
+    shop = data.retailers[shop_id]
     purchases = {p.sku: p for p in data.purchases[shop.id]}
     print(f"{shop.name}, {shop.city} ({shop.id}) on {settings.TODAY:%d %b %Y}")
     if shop.do_not_call:

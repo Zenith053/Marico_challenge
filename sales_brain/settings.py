@@ -17,3 +17,7 @@ SALES_MARGIN = 0.20
 
 # build.log and live.log go here. See logs.py.
 LOG_DIR = PROJECT_DIR / "logs"
+
+# Products the agent suggests with a quantity, then names only when asking "anything else?".
+MAX_LEAD_PRODUCTS = 3
+MAX_REMINDERS = 3
