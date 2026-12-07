@@ -147,4 +147,17 @@ On every call where he is ordering, we mention one product he has never bought. 
 
 **New launches:** Marico's data has no launch dates, so we keep a list in the settings file. It's empty until Marico tells us what is new.
 
+**After he answers** (to be built in step 7, call memory):
+
+| Stage | When | What the agent does |
+|---|---|---|
+| **New** | He has never bought it | Mentions it at "Aur kuch?" |
+| **Trial** | He said yes once | On the next call, asks how it sold and offers it again |
+| **Regular** | He has ordered it twice | Treats it like his other products, with a shelf estimate and quantity |
+
+- The trial question takes the new product's place at "Aur kuch?", so he still hears no more than 3 names.
+- If a trial product isn't selling, we don't push it again.
+- If he refuses a new product, we offer a different one next time and don't repeat the refused one for the next 3 calls (our assumption, can be changed).
+- We need the trial stage because one order doesn't tell us how fast a product sells in his shop. The second order does.
+
 **Why not embeddings?** We considered matching products to shops with cosine similarity, and tested it by hiding one product each shop buys and checking whether similarity could find it. It scored 0.50 to 0.51, where 0.50 is a random guess. The purchases in this synthetic data look random, so there is no pattern to learn. Similarity also tends to pick other sizes of the same product. With only 20 products, the category rule is simpler and easy to explain. We tested simple word and category vectors, not an AI embedding model. Embeddings are worth trying again with a larger catalogue and real sales data.
