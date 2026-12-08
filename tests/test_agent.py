@@ -53,6 +53,32 @@ def test_every_declared_tool_exists_and_runs(call):
         json.dumps(answer)
 
 
+@pytest.mark.parametrize("before, words, units, saved", [
+    ("", "हां मुझे एक बार देखना पड़ेगा मेरे पास कितने बच्चे हैं", 4, False),  # Gemini really did this
+    ("", "500 ml wala dekhna padega", 4, False),
+    ("", "4 बचे हैं", 4, True),
+    ("", "चार होंगे", 4, True),
+    ("", "10-12 honge", 11, True),
+    ("chaar bache hain", "bada wala", 4, True),  # we asked which size
+    ("", "khatam ho gaya", 0, True),
+])
+def test_the_ai_cannot_make_up_what_is_left(tools, before, words, units, saved):
+    tools.shopkeeper_spoke(before)
+    tools.shopkeeper_spoke(words)
+    assert (tools.run("update_shelf", {"sku": "P001", "units_left": units})["status"] != "no_number") == saved
+
+
+@pytest.mark.parametrize("text, said", [
+    ("अरे नहीं जी, 6 piece कर दिए हैं जी। पक्का कर दें जी?", "अरे नहीं, 6 piece कर दिए हैं। पक्का कर दें?"),
+    ("जी, बताइए", "जी, बताइए"),
+    ("Haan ji", "Haan"),
+])
+def test_ji_is_only_in_the_greeting(data, text, said):
+    talk = Conversation(data, "R003", "test-call", ai=ScriptedAI(speaks("नमस्ते जी, मैं Marico से"), speaks(text)))
+    assert talk.start().text == "नमस्ते जी, मैं Marico से"
+    assert talk.say("haan").text == said
+
+
 def test_the_ai_cannot_confirm_before_he_answers_the_read_back(tools, call):
     tools.run("set_item", ADD_10)
     tools.run("read_order", {})
@@ -249,7 +275,7 @@ def test_every_ending_has_a_closing_line(data):
     talk = Conversation(data, "R003", "test-call", ai=ai)
     assert talk.start().closing == ""
     reply = talk.say("kuch nahi chahiye")
-    assert (reply.text, reply.closing) == ("Shukriya ji.", BYE["closing_line"])
+    assert (reply.text, reply.closing) == ("Shukriya.", "Main phone rakhta hoon. Namaste!")  # "ji" only in the greeting
     reply = talk.say("ruko, Parachute 10 bhej do")  # he can still carry on
     assert reply.closing == "" and reply.tools[-1].answer["status"] == "order_open"
 
