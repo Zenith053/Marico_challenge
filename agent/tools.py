@@ -29,24 +29,6 @@ _NO_WORDS = {
 }
 
 
-# Numbers as words, for the languages we can check. Speech recognition mostly writes digits.
-_NUMBERS = {
-    word: number for number, words in {
-        1: "ek one एक", 2: "do two दो", 3: "teen tin three तीन", 4: "char chaar four चार", 5: "paanch panch five पांच पाँच",
-        6: "chhe chah cheh six छह छः छे", 7: "saat sat seven सात", 8: "aath ath eight आठ", 9: "nau nine नौ", 10: "das dus ten दस",
-        11: "gyarah eleven ग्यारह", 12: "barah baarah twelve dozen darjan बारह दर्जन", 15: "pandrah fifteen पंद्रह पन्द्रह",
-        20: "bees bis twenty बीस", 25: "pachees pachis पच्चीस", 30: "tees thirty तीस", 40: "chalis chaalis forty चालीस",
-        50: "pachas pachaas fifty पचास", 100: "sau hundred सौ",
-    }.items() for word in words.split()
-}
-
-
-def _said_number(number: float, words: str) -> bool:
-    """He said this number, or a range around it such as "10-12"."""
-    said = [int(digits) for digits in re.findall(r"\d+", words)] + [_NUMBERS[w] for w in _split(words) if w in _NUMBERS]
-    return bool(said) and min(said) <= number <= max(said)
-
-
 def _says_no(words: str) -> bool:
     plain = re.sub("[\u200b-\u200d]", "", unicodedata.normalize("NFC", words))
     # Vowel signs aren't letters to Python, so the Indian scripts are listed as a range.
@@ -100,8 +82,7 @@ DECLARATIONS = [
         "Use this when the shopkeeper says how many pieces of a product are left in the shop. It is not for "
         "orders. low: suggest suggest_units. he_decides: ask how many they want, and say if_he_asks_units "
         "only if they ask you. enough: don't push it. out_of_stock: the distributor has none. "
-        "ask_pieces: ask how many pieces are left. never_bought: ask how many they want. no_number: they "
-        "didn't say this number, so nothing is saved. If they are still checking, let them. Never make up a count.",
+        "ask_pieces: ask how many pieces are left. never_bought: ask how many they want.",
         sku=_SKU,
         units_left={"type": "integer", "description": "Pieces left. 0 if it has run out."},
     ),
@@ -173,9 +154,8 @@ DECLARATIONS = [
         "want it, use note_outcome first.",
         closing_line={
             "type": "string",
-            "description": "The last thing they hear, in the language and script of the call. One or two short, "
-            "warm sentences: thank them if you haven't yet, say the order is placed if it is, and say that "
-            "you are putting the phone down now.",
+            "description": "One short, polite sentence in the language of the call, saying that you are "
+            "putting the phone down now, such as 'Theek hai, main phone rakhta hoon. Namaste!'",
         },
     ),
 ]
@@ -189,7 +169,6 @@ class Toolbox:
     def __init__(self, call: LiveCall):
         self._call = call
         self._words = ""  # what he said last
-        self._words_before = ""  # what he said before that
         self._all_words: set[str] = set()  # everything he has said on this call
         self._read_this_turn = False
         self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
@@ -206,7 +185,7 @@ class Toolbox:
         unheard = missed and not _only_the_question(missed)
         if self._read_this_turn and (unheard or (also_said and not also_said.endswith("?"))):
             self._read_again = True
-        self._words_before, self._words = self._words, words
+        self._words = words
         self._all_words |= _split(words)
         self._read_this_turn = False
         self._asked_again, self._doubted = self._doubted, False
@@ -234,8 +213,6 @@ class Toolbox:
             arguments = {}  # their_answer was only for this check
         elif name == "read_order":
             arguments = {"whole": self._read_again or self._read_this_turn}  # or he hasn't heard it all yet
-        elif name == "update_shelf" and not self._counted(arguments["units_left"]):
-            too_early = "no_number"
         elif name == "note_reaction" and not self._are_his(arguments["their_words"]):
             too_early = "not_their_words"
         elif name == "set_item" and arguments in self._unusual:
@@ -255,11 +232,6 @@ class Toolbox:
             self._unusual.append(arguments)
         return answer
 
-    def _counted(self, units_left) -> bool:
-        """Gemini once made up a count when he only said that he would have to look."""
-        if type(units_left) not in (int, float) or units_left == 0:  # "khatam ho gaya" has no number
-            return True
-        return _said_number(units_left, f"{self._words_before} {self._words}")
 
     def _are_his(self, quote: str) -> bool:
         """The AI may shorten what he said, but not make it up."""
