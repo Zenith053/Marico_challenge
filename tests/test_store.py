@@ -199,14 +199,36 @@ def test_a_missed_callback_stays_on_the_list_until_he_answers(calls):
     assert calls.data(later(2)).memory_of("R003").callback is None
 
 
-@pytest.mark.parametrize("said_no", [True, False])  # or he only went quiet
-def test_we_wait_three_days_if_he_did_not_order(calls, said_no):
+def due(calls, days=5):
+    return [check_shop(calls.data(later(n)), "R003", later(n)) is not None for n in range(days)]
+
+
+def test_we_wait_three_days_after_a_no_even_if_he_is_out(calls):
     assert check_shop(calls.data(), "R003")
+    calls.start().note_outcome("not_interested", "Has enough")
+    assert due(calls) == [False, False, False, True, True]
+
+
+def test_if_he_went_quiet_and_must_be_out_we_try_once_more_the_next_day(calls):
+    calls.start()  # Parachute 500 ml and others finished days ago
+    assert due(calls) == [False, True, True, True, True]
+    calls.start(day=later(1))
+    assert due(calls) == [False, False, False, False, True]
+
+
+def test_if_he_went_quiet_but_may_have_stock_we_wait_three_days(calls):
     call = calls.start()
-    if said_no:
-        call.note_outcome("not_interested", "Has enough")
-    due = [check_shop(calls.data(later(n)), "R003", later(n)) is not None for n in range(5)]
-    assert due == [False, False, False, True, True]
+    for bought in calls.workbook.purchases["R003"]:
+        call.update_shelf(bought.sku, 1)
+    assert not any(check_shop(calls.data(later(n)), "R003", later(n)) for n in range(3))
+
+
+def test_an_order_starts_the_count_again(calls):
+    calls.start()
+    calls.start(day=later(1))
+    assert calls.data().memory_of("R003").calls_without_order == 2
+    calls.order(day=later(4), P001=10)
+    assert calls.data().memory_of("R003").calls_without_order == 0
 
 
 def test_we_can_try_again_if_nobody_answered(calls):

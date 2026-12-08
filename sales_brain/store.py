@@ -310,6 +310,7 @@ class Store:
             memory[shop] = Memory(
                 last_call=last_day,
                 no_order=last_day if last and last["status"] != "confirmed" else None,
+                calls_without_order=_without_order(calls[shop]),
                 said_no=last_day if last and last["said_no"] and last["status"] != "confirmed" else None,
                 callback=callback and Callback(
                     date.fromisoformat(callback["callback_day"]),
@@ -412,6 +413,11 @@ class Store:
             """SELECT f.*, c.retailer_id, c.day FROM follow_ups f JOIN calls c USING (call_id)
                WHERE done = 0 AND kind != 'not_interested' ORDER BY f.id"""
         ).fetchall()
+
+
+def _without_order(calls: list[sqlite3.Row]) -> int:
+    """How many of the latest calls in a row ended without an order."""
+    return next((n for n, call in enumerate(reversed(calls)) if call["status"] == "confirmed"), len(calls))
 
 
 def _steps(calls: list[sqlite3.Row], annoyed: set[str]) -> int:

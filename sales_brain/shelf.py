@@ -40,6 +40,7 @@ class ShelfItem:
     days_left: float  # 0 if finished, infinity if it doesn't sell
     run_out_date: date | None  # in the past if finished, None if it doesn't sell
     label: Label
+    surely_out: bool  # finished even if sales were slower than usual
     told_by_shopkeeper: bool
 
 
@@ -90,6 +91,7 @@ def estimate(
         days_left=max(0, usual),
         run_out_date=None if usual == math.inf else today + timedelta(days=math.floor(usual)),
         label=label,
+        surely_out=days_left(1 if told else 1 - settings.SALES_MARGIN) <= 0,
         told_by_shopkeeper=told,
     )
 

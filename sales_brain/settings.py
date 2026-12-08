@@ -55,7 +55,8 @@ REST_AFTER_ORDER = 0.25
 # A shop is overdue when it is this far past its usual gap between orders. Our assumption.
 OVERDUE_BUFFER = 0.20
 
-# If he answers but doesn't order, wait this many days before calling again, whatever the reason.
+# If he answers but doesn't order, wait this many days before calling again. If he gave no clear
+# message and must be out of stock, we try once more the next day.
 DAYS_AFTER_NO_ORDER = 3
 
 # Don't offer a new product again for this many calls after he didn't take it.

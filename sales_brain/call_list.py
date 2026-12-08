@@ -74,15 +74,22 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
         days_since_order < rest
         or (memory.fewer_calls and memory.last_call and (today - memory.last_call).days < rest)
         or memory.last_call == today
-        or (memory.no_order and (today - memory.no_order).days < settings.DAYS_AFTER_NO_ORDER)
     ):
         return None
+    # He answered lately and didn't order, so call only if he must be out of stock. If he told us
+    # clearly that he doesn't want to order or be called so often, or if we have already tried
+    # once more, we wait.
+    only_if_out = False
+    if memory.callback is None and memory.no_order and (today - memory.no_order).days < settings.DAYS_AFTER_NO_ORDER:
+        if memory.said_no or memory.fewer_calls or memory.calls_without_order > 1:
+            return None
+        only_if_out = True
 
     # If he left a product out of his order, don't call about it again before his next usual order.
     left_out = {
         sku for sku, day in memory.not_taken.items() if (today - day).days < shop.order_every_days
     }
-    values = {}
+    values, out_value = {}, 0
     for item in shelf(data, retailer_id, today=today):
         if item.sku in left_out:
             continue
@@ -90,6 +97,9 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
             bought = purchases[item.sku]
             usual = (bought.last_quantity + bought.previous_quantity) / 2
             values[item.sku] = usual * data.products[item.sku].price_inr
+            out_value += values[item.sku] if item.surely_out else 0
+    if only_if_out and (not out_value or out_value < shop.typical_order_inr * settings.WORTH_A_CALL):
+        return None
     back = [
         sku for sku in memory.missed
         if data.stock_for(retailer_id, sku) >= data.products[sku].min_order_units
