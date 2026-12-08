@@ -15,6 +15,7 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 5. Call list | Who to call today, in which slot and order | 20 shops today, and the 3 do-not-call shops never appear | **Done** |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Done** |
 | 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | **Done** |
+| 8. Reactions and missed products | Remembers what he couldn't get, his mood and important lines, and puts him a little ahead once the product is back | `python -m sales_brain.store stock D001 P012 40` brings Livon back, and the next call starts with it | **Done**, not yet tried with the real AI |
 
 ## AI text agent build steps
 
@@ -43,7 +44,7 @@ Voice uses Chrome's built-in speech, which may send speech to Google. Chrome has
 
 ### The database
 
-`marico.db` holds everything that happened after the workbook: calls, orders, stock, shelf counts, callbacks and complaints. Git ignores it, and the workbook never changes.
+`marico.db` holds everything that happened after the workbook: calls, orders, stock, shelf counts, callbacks, complaints, reactions and products he couldn't get. Git ignores it, and the workbook never changes.
 
 | Command | What it does |
 |---|---|

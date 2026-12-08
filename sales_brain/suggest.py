@@ -13,7 +13,7 @@ from enum import Enum
 
 from sales_brain import logs, settings
 from sales_brain.cross_sell import NewProduct, pick_new_product
-from sales_brain.data import Data, DataError, Product, Purchase, Retailer
+from sales_brain.data import Data, DataError, Missed, Product, Purchase, Retailer
 from sales_brain.share import fair_shares
 from sales_brain.shelf import DAYS_IN_MONTH, Label, ShelfItem, read_arguments, shelf
 from sales_brain.store import open_store
@@ -57,9 +57,19 @@ class Mention:
 
 
 @dataclass(frozen=True)
+class BackInStock:
+    """He couldn't get this before, and now he can, so tell him first."""
+
+    product: Product
+    units: int  # to suggest
+    missed: Missed
+
+
+@dataclass(frozen=True)
 class Plan:
     """What to bring up on one call, most important first."""
 
+    back: list[BackInStock]  # before everything else
     lead: list[Mention]  # one at a time, with the size and quantity of the first size
     later: list[Mention]  # names only, up to 3 at once: use next_names()
     new_product: NewProduct | None  # comes last; he has never bought it
@@ -82,7 +92,8 @@ class Plan:
 
     def to_save(self) -> list[tuple[str, str, int]]:
         """Every product to bring up, as (SKU, kind, units), for the database."""
-        saved = [(s.product.sku, "first", s.units) for mention in self.lead for s in mention.sizes]
+        saved = [(b.product.sku, "back", b.units) for b in self.back]
+        saved += [(s.product.sku, "first", s.units) for mention in self.lead for s in mention.sizes]
         saved += [(s.product.sku, "next", s.units) for mention in self.later for s in mention.sizes]
         if self.new_product:
             saved.append((self.new_product.product.sku, "new", self.trial_units))
@@ -149,11 +160,17 @@ def plan(
             suggestion = Suggestion(product, units, units * product.price_inr, basis, item)
             (soon if suggestion.he_decides else low).append(suggestion)
 
+    back = _back_in_stock(data, retailer_id, shares, {s.product.sku: s.units for s in low})
+    told = {b.product.sku for b in back}
+    low, soon = ([s for s in group if s.product.sku not in told] for group in (low, soon))
     soon.sort(key=lambda s: (s.shelf.days_left, s.product.sku))
     mentions = _by_name(_rank_low(low, shop) + soon)
     lead = _choose_lead(mentions, shop.typical_order_inr)
     new = pick_new_product(data, retailer_id)
+    if new and new.product.sku in told:
+        new = None
     result = Plan(
+        back=back,
         lead=lead,
         later=mentions[len(lead) :],
         new_product=new,
@@ -170,6 +187,17 @@ def plan(
         [p.sku for p in result.out_of_stock],
     )
     return result
+
+
+def _back_in_stock(data: Data, retailer_id: str, shares: dict[str, int], low: dict[str, int]) -> list[BackInStock]:
+    """What he couldn't get before and can have now, oldest first. `low` has our usual suggestions."""
+    back = []
+    for sku, missed in sorted(data.memory_of(retailer_id).missed.items(), key=lambda item: (item[1].day, item[0])):
+        product, stock = data.products[sku], data.stock_for(retailer_id, sku)
+        if stock >= product.min_order_units:
+            units = max((missed.wanted or 0) - missed.got, low.get(sku, 0), product.min_order_units)
+            back.append(BackInStock(product, min(units, max(shares[sku], product.min_order_units)), missed))
+    return back
 
 
 def _rank_low(low: list[Suggestion], shop: Retailer) -> list[Suggestion]:
@@ -235,6 +263,10 @@ def main(arguments: list[str] | None = None) -> int:
     if shop.do_not_call:
         print("DO NOT CALL this shop.")
 
+    if result.back:
+        print("\nTell him first, as he couldn't get it last time:")
+        for b in result.back:
+            print(f"  {b.product.name} {b.product.pack_size}: {b.units} units (wanted {b.missed.wanted or 'some'}, got {b.missed.got})")
     print("\nSet 1, one at a time with the quantity:")
     for mention in result.lead:
         first, *others = mention.sizes

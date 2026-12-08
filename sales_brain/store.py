@@ -5,7 +5,8 @@ after it. `Store.update` puts the two together, so the rest of the sales brain a
 with the latest stock, orders and requests.
 
 Run `python -m sales_brain.store` to see what is saved, `... store done 3` when the team has
-dealt with follow-up 3, or `... store reset` to delete it all and start from the workbook.
+dealt with follow-up 3, `... store stock D001 P012 40` when a distributor's stock changes, or
+`... store reset` to delete it all and start from the workbook.
 """
 
 import sqlite3
@@ -18,7 +19,7 @@ from datetime import date, time
 from pathlib import Path
 
 from sales_brain import logs, settings
-from sales_brain.data import Callback, Data, DataError, Memory, Purchase, load
+from sales_brain.data import Callback, Data, DataError, Memory, Missed, Purchase, Reaction, load
 
 log = logs.build.getChild("store")
 
@@ -55,6 +56,14 @@ CREATE TABLE IF NOT EXISTS follow_ups (
 CREATE TABLE IF NOT EXISTS trial_results (  -- how a product he tried is selling
     call_id TEXT REFERENCES calls (call_id), sku TEXT, result TEXT NOT NULL,
     PRIMARY KEY (call_id, sku)
+);
+CREATE TABLE IF NOT EXISTS missed (  -- what he asked for when there wasn't enough
+    call_id TEXT NOT NULL REFERENCES calls (call_id), sku TEXT, wanted INTEGER,  -- empty if he gave no number
+    PRIMARY KEY (call_id, sku)
+);
+CREATE TABLE IF NOT EXISTS reactions (
+    id INTEGER PRIMARY KEY, call_id TEXT NOT NULL REFERENCES calls (call_id), mood TEXT NOT NULL,
+    words TEXT NOT NULL, UNIQUE (call_id, words)
 );
 """
 
@@ -126,6 +135,30 @@ class Store:
     def save_trial_result(self, call_id: str, sku: str, result: str) -> None:
         self._db.execute("INSERT OR REPLACE INTO trial_results VALUES (?, ?, ?)", (call_id, sku, result))
 
+    def save_missed(self, call_id: str, sku: str, wanted: int | None) -> None:
+        self._db.execute(
+            """INSERT INTO missed VALUES (?, ?, ?)
+               ON CONFLICT DO UPDATE SET wanted = COALESCE(excluded.wanted, wanted)""",
+            (call_id, sku, wanted),
+        )
+
+    def forget_missed(self, call_id: str, sku: str) -> None:
+        self._db.execute("DELETE FROM missed WHERE call_id = ? AND sku = ?", (call_id, sku))
+
+    def save_reaction(self, call_id: str, mood: str, words: str) -> None:
+        self._db.execute(
+            """INSERT INTO reactions (call_id, mood, words) VALUES (?, ?, ?)
+               ON CONFLICT DO UPDATE SET mood = excluded.mood""",
+            (call_id, mood, words),
+        )
+
+    def set_stock(self, distributor_id: str, sku: str, units: int) -> bool:
+        """The distributor told us what it has now. False if we don't know the distributor or product."""
+        changed = self._db.execute(
+            "UPDATE stock SET units = ? WHERE distributor_id = ? AND sku = ?", (units, distributor_id, sku)
+        )
+        return changed.rowcount == 1
+
     def save_note(self, note: dict) -> None:
         with self._together():
             if note["kind"] in ONE_PER_CALL:
@@ -195,7 +228,7 @@ class Store:
                 shop.id: replace(shop, do_not_call=True) if shop.id in blocked else shop
                 for shop in data.retailers.values()
             },
-            memory=self._memory(trials),
+            memory=self._memory(trials, today),
         )
 
     def _purchases(self, data: Data, today: date) -> tuple[dict[str, list[Purchase]], dict[str, str]]:
@@ -247,7 +280,7 @@ class Store:
         }
         return {shop: list(mine.values()) for shop, mine in history.items()}, trials
 
-    def _memory(self, trials: dict[str, str]) -> dict[str, Memory]:
+    def _memory(self, trials: dict[str, str], today: date) -> dict[str, Memory]:
         calls = defaultdict(list)  # answered calls by shop, oldest first
         for row in self._db.execute(
             """SELECT c.*, o.status, EXISTS (
@@ -260,6 +293,12 @@ class Store:
         for row in self._notes("complaint"):
             complaints[row["retailer_id"]].append((date.fromisoformat(row["day"]), row["details"]))
         on_hold = {r["retailer_id"]: reason for kind, reason in ON_HOLD.items() for r in self._notes(kind)}
+
+        reactions = defaultdict(list)
+        for row in self._db.execute("SELECT * FROM reactions JOIN calls USING (call_id) ORDER BY id"):
+            day = date.fromisoformat(row["day"])
+            if (today - day).days <= settings.REMEMBER_DAYS:
+                reactions[row["retailer_id"]].append(Reaction(day, row["mood"], row["words"]))
 
         memory = {}
         for shop in calls.keys() | callbacks.keys() | complaints.keys() | on_hold.keys():
@@ -278,6 +317,8 @@ class Store:
                 trial=trials.get(shop),
                 refused=self._refused(calls[shop][-settings.CALLS_AFTER_REFUSAL :]),
                 not_taken=self._not_taken(calls[shop]),
+                missed=self._missed(calls[shop], today),
+                reactions=tuple(reactions[shop][-3:]),
             )
         return memory
 
@@ -320,6 +361,31 @@ class Store:
             for sku in ordered:
                 not_taken.pop(sku, None)
         return not_taken
+
+    def _missed(self, calls: list[sqlite3.Row], today: date) -> dict[str, Missed]:
+        """What he couldn't get, until he orders it or turns it down when it is back."""
+        missed = {}
+        for call in calls:
+            day = date.fromisoformat(call["day"])
+            ordered = {
+                row["sku"]: row["units"] for row in self._db.execute(
+                    "SELECT sku, units FROM order_items JOIN orders USING (order_id) WHERE call_id = ?", (call["call_id"],)
+                )
+            }
+            settled = set(ordered)
+            if call["status"] == "confirmed" or call["said_no"]:
+                settled |= {
+                    row["sku"] for row in self._db.execute(
+                        "SELECT sku FROM suggestions WHERE call_id = ? AND kind = 'back'", (call["call_id"],)
+                    )
+                }
+            for sku in settled:
+                missed.pop(sku, None)
+            for row in self._db.execute("SELECT * FROM missed WHERE call_id = ?", (call["call_id"],)):
+                got = ordered.get(row["sku"], 0)
+                if row["wanted"] is None or got < row["wanted"]:
+                    missed[row["sku"]] = Missed(day, row["wanted"], got)
+        return {sku: m for sku, m in missed.items() if (today - m.day).days <= settings.REMEMBER_DAYS}
 
     def calls_on(self, day: date) -> list[sqlite3.Row]:
         """Each call made that day, with its order and the kinds of notes taken, oldest first."""
@@ -380,8 +446,15 @@ def main(arguments: list[str] | None = None) -> int:
             return 0
         print(f"There is no open follow-up {arguments[1]}", file=sys.stderr)
         return 1
+    if len(arguments) == 4 and arguments[0] == "stock" and arguments[3].isdecimal():
+        _, distributor, sku, units = arguments
+        if store.set_stock(distributor, sku, int(units)):
+            print(f"{distributor} now has {units} of {sku}.")
+            return 0
+        print(f"We don't know {sku} at {distributor}", file=sys.stderr)
+        return 1
     if arguments:
-        print("Use: store, store done 3, or store reset", file=sys.stderr)
+        print("Use: store, store done 3, store stock D001 P012 40, or store reset", file=sys.stderr)
         return 2
 
     orders, follow_ups = store.orders(), store.follow_ups()
@@ -394,6 +467,17 @@ def main(arguments: list[str] | None = None) -> int:
         name = data.retailers[note["retailer_id"]].name
         when = f", call on {note['callback_day']} {note['callback_time'] or 'at any time'}" if note["callback_day"] else ""
         print(f"  {note['id']}. {note['day']} {note['retailer_id']} {name}: {note['kind']}, {note['details']}{when}")
+    print("\nWhat shops couldn't get, and what they said:")
+    for shop, memory in sorted(data.memory.items()):
+        name = data.retailers[shop].name
+        for sku, missed in memory.missed.items():
+            product = data.products[sku]
+            print(
+                f"  {missed.day} {shop} {name}: wanted {missed.wanted or 'some'} {product.name} {product.pack_size} ({sku}), "
+                f"got {missed.got}, {data.stock_for(shop, sku)} in stock now"
+            )
+        for reaction in memory.reactions:
+            print(f"  {reaction.day} {shop} {name}: {reaction.mood}, \"{reaction.words}\"")
     return 0
 
 

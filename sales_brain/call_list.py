@@ -11,6 +11,7 @@ from itertools import groupby
 
 from sales_brain import logs, settings
 from sales_brain.data import Data, DataError, Product, Retailer
+from sales_brain.share import extra_weight
 from sales_brain.shelf import Label, shelf
 from sales_brain.store import open_store
 
@@ -21,6 +22,7 @@ class Reason(Enum):
     CALLBACK = "asked us to call back"
     RUNNING_LOW = "running low"
     OVERDUE = "overdue for an order"
+    BACK_IN_STOCK = "what he couldn't get is back"
 
 
 @dataclass(frozen=True)
@@ -31,6 +33,7 @@ class Call:
     low_value_inr: float  # his usual quantity of each low product, at the billing price
     days_since_order: int
     callback_at: time | None = None  # the time he chose, if he asked for a callback
+    weight: float = 1  # over 1 if we now have something he couldn't get
 
     @property
     def is_callback(self) -> bool:
@@ -44,6 +47,10 @@ class Call:
     def sales_at_risk_inr(self) -> float:
         """What he could order now. A typical order is the most we expect from one call."""
         return min(self.low_value_inr, self.shop.typical_order_inr)
+
+    @property
+    def priority(self) -> float:
+        return self.sales_at_risk_inr * self.weight
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,14 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
             bought = purchases[item.sku]
             usual = (bought.last_quantity + bought.previous_quantity) / 2
             values[item.sku] = usual * data.products[item.sku].price_inr
+    back = [
+        sku for sku in memory.missed
+        if data.stock_for(retailer_id, sku) >= data.products[sku].min_order_units
+    ]
+    for sku in back:
+        missed = memory.missed[sku]
+        units = min(max((missed.wanted or 0) - missed.got, 1), data.stock_for(retailer_id, sku))
+        values[sku] = max(values.get(sku, 0), units * data.products[sku].price_inr)
     low_value = sum(values.values())
 
     reasons = [Reason.CALLBACK] if memory.callback else []
@@ -91,16 +106,18 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
         reasons.append(Reason.OVERDUE)
     if not reasons:
         return None
+    if back:
+        reasons.append(Reason.BACK_IN_STOCK)
     low = [data.products[sku] for sku in sorted(values, key=lambda sku: (-values[sku], sku))]
     # If the day he chose has passed, his time has too, so use his usual slot.
     at = memory.callback.at if memory.callback and memory.callback.day == today else None
-    return Call(shop, tuple(reasons), low, low_value, days_since_order, at)
+    return Call(shop, tuple(reasons), low, low_value, days_since_order, at, extra_weight(memory) if back else 1)
 
 
 def call_list(data: Data, today: date = settings.TODAY, limit: int = settings.CALLS_PER_DAY) -> CallList:
     """Pick callbacks and the shops with the most sales at risk, then put them in their slots."""
     due = [call for shop_id in data.retailers if (call := check_shop(data, shop_id, today))]
-    due.sort(key=lambda call: (not call.is_callback, -call.sales_at_risk_inr, -call.days_since_order, call.shop.id))
+    due.sort(key=lambda call: (not call.is_callback, -call.priority, -call.days_since_order, call.shop.id))
     chosen, waiting = due[:limit], due[limit:]
     chosen.sort(key=_slot)  # keeps the order within each slot
     log.info("%s: %d shops due, calling %d", today, len(due), len(chosen))

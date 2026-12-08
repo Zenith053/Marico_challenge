@@ -89,6 +89,22 @@ class Callback:
 
 
 @dataclass(frozen=True)
+class Missed:
+    """A product he asked for when the distributor didn't have enough."""
+
+    day: date
+    wanted: int | None  # None: he didn't say how many
+    got: int
+
+
+@dataclass(frozen=True)
+class Reaction:
+    day: date
+    mood: str  # frustrated, pleased or neutral
+    words: str  # his own
+
+
+@dataclass(frozen=True)
 class Memory:
     """What earlier calls tell us about a shop. Read from the database by `store`."""
 
@@ -100,6 +116,14 @@ class Memory:
     trial: str | None = None  # SKU he ordered for the first time, so ask how it is selling
     refused: frozenset[str] = frozenset()  # new products to leave out for now
     not_taken: dict[str, date] = field(default_factory=dict)  # low, but left out of his order that day
+    missed: dict[str, Missed] = field(default_factory=dict)  # by SKU, until we have offered it again
+    reactions: tuple[Reaction, ...] = ()  # the last few, oldest first
+
+    @property
+    def upset(self) -> bool:
+        """The last time he showed a mood, he was frustrated."""
+        moods = [reaction.mood for reaction in self.reactions if reaction.mood != "neutral"]
+        return bool(moods) and moods[-1] == "frustrated"
 
 
 @dataclass

@@ -138,6 +138,24 @@ def test_a_read_back_he_talked_over_is_read_again(page):
         assert phone.tools[-1]["order"]["status"] == "confirmed"
 
 
+def test_the_next_call_starts_with_what_he_could_not_get(page, workbook):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert "stock mein nahi hai" in phone.say("Livon Serum 100 ml 6")
+        assert phone.say("yahan kabhi saaman rehta hi nahi hai").startswith("Maaf kijiye")
+        phone.hang_up()
+    store = Store(workbook)
+    store.set_stock("D001", "P012", 40)
+    store.close()
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert phone.say("haan bolo") == "Pichli baar Livon Serum 100 ml poora nahi mil paya tha, ab aa gaya hai. 6 bhej doon?"
+        phone.say("haan")
+        assert phone.tools[-1]["order"]["items"][0]["units"] == 6
+
+
 def test_after_three_unclear_answers_a_person_is_offered(page):
     with dial(page) as socket:
         phone = Phone(socket)

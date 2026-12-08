@@ -36,15 +36,19 @@ BYE = {"closing_line": "Main phone rakhta hoon ji. Namaste!"}
 # Tools
 
 def test_every_declared_tool_exists_and_runs(call):
+    said = "saaman kabhi nahi rehta"
     examples = {
         "set_item": ADD_10, "same_as_last_time": {"sku": "P001"}, "read_order": {}, "confirm_order": YES,
         "update_shelf": {"sku": "P001", "units_left": 2},
         "note_outcome": {"kind": "complaint", "details": "Came short"},
         "note_trial": {"sku": "P001", "result": "selling"}, "end_call": BYE,
+        "note_reaction": {"mood": "frustrated", "their_words": said},
     }
     assert {tool["name"] for tool in DECLARATIONS} == set(examples)
     for name, arguments in examples.items():
-        answer = Toolbox(call).run(name, arguments)
+        tools = Toolbox(call)
+        tools.shopkeeper_spoke(said)
+        answer = tools.run(name, arguments)
         assert answer["status"] not in ("bad_request", "failed"), name
         json.dumps(answer)
 
@@ -109,6 +113,18 @@ def test_a_yes_to_something_else_does_not_place_the_order(tools, also_said, stat
     tools.run("read_order", {})
     tools.shopkeeper_spoke("haan", also_said=also_said)
     assert tools.run("confirm_order", YES)["status"] == status
+
+
+@pytest.mark.parametrize("quote, status", [
+    ("kabhi saaman rehta hi nahi hai", "ok"),
+    ("Saaman rehta hi nahi!", "ok"),
+    ("the shop is always out of stock", "not_their_words"),
+    ("", "not_their_words"),
+])
+def test_only_his_own_words_are_remembered(tools, quote, status):
+    tools.shopkeeper_spoke("Arre yaar, kabhi saaman rehta hi nahi hai.")
+    tools.shopkeeper_spoke("chhodo")
+    assert tools.run("note_reaction", {"mood": "frustrated", "their_words": quote})["status"] == status
 
 
 def test_the_call_cannot_end_while_an_order_is_open(tools):

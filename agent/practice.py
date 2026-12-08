@@ -17,6 +17,7 @@ from sales_brain.suggest import plan
 
 _YES = re.compile(r"\b(haa?n|ji|yes|ok|okay|theek|thik|confirm|kar do|bhej do|done)\b", re.I)
 _SEND = re.compile(r"\b(bhej|kar do|ok|okay)\b", re.I)
+_UPSET = re.compile(r"\b(kabhi\b.*\bnah?i|hamesha|har baar|pareshan|bekar)", re.I)
 _NO = re.compile(r"\b(nahi|nahin|no|nope|rehne|mat)\b", re.I)
 _ENOUGH = re.compile(r"\b(bas|that'?s all|itna hi|ho gaya)\b", re.I)
 # A number of pieces. Not a size, so "500 ml" and the 500 in "500 wala" don't count.
@@ -47,6 +48,11 @@ _PHRASES = {
     ),
     "person": ("Theek hai ji, hamari team se koi aapko call karega.", "ठीक है जी, हमारी team से कोई आपको call करेगा।"),
     "closing": ("Ab main phone rakhta hoon ji. Namaste!", "अब मैं phone रखता हूँ जी। नमस्ते!"),
+    "sorry": ("Maaf kijiye ji, aapko pareshani hui.", "माफ़ कीजिए जी, आपको परेशानी हुई।"),
+    "back": (
+        "Pichli baar {product} poora nahi mil paya tha, ab aa gaya hai. {units} bhej doon?",
+        "पिछली बार {product} पूरा नहीं मिल पाया था, अब आ गया है। {units} भेज दूँ?",
+    ),
     "which": ("Kaunsa chahiye ji, {choices}?", "कौन सा चाहिए जी, {choices}?"),
     "or": (" ya ", " या "),
     "how_many": ("{product}, kitne piece bhej doon?", "{product}, कितने piece भेज दूँ?"),
@@ -71,6 +77,7 @@ _HINDI = {
     "haan": "हां हाँ हा", "ji": "जी", "nahi": "नहीं नही", "bas": "बस", "theek": "ठीक", "rehne": "रहने", "mat": "मत",
     "kar": "कर", "do": "दो", "bhej": "भेज", "aur": "और", "confirm": "कंफर्म कन्फर्म कंफ़र्म", "ok": "ओके",
     "ho": "हो", "gaya": "गया", "itna": "इतना", "hi": "ही", "wala": "वाला वाली वाले",
+    "kabhi": "कभी", "hamesha": "हमेशा", "har": "हर", "baar": "बार", "pareshan": "परेशान", "bekar": "बेकार",
     "parachute": "पैराशूट पेराशूट पैराशुट पाराशूट", "saffola": "सफोला सफ़ोला सैफोला साफोला", "gold": "गोल्ड",
     "oats": "ओट्स ओट", "masala": "मसाला", "honey": "हनी शहद", "active": "एक्टिव", "peanut": "पीनट", "butter": "बटर",
     "nihar": "निहार", "livon": "लिवोन लिवॉन लीवोन", "serum": "सीरम", "set": "सेट", "wet": "वेट", "gel": "जेल",
@@ -107,7 +114,10 @@ class PracticeAI:
         self._shop = data.retailers[retailer_id]
         result = plan(data, retailer_id)
         sizes = [s for mention in result.lead for s in mention.sizes]
-        self._to_suggest = [(s.product, s.units) for s in sizes]
+        self._back = {b.product.sku for b in result.back}
+        self._to_suggest = [(b.product, b.units) for b in result.back] + [(s.product, s.units) for s in sizes]
+        self._unavailable = ""  # the SKU we last said isn't available
+        self._heard = ""  # his last words, as he said them
         self._about: Product | None = None  # the product we last asked about
         self._offer = 0  # how many we suggested of it
         self._read = False  # he is answering the read-back
@@ -127,6 +137,7 @@ class PracticeAI:
                 results.insert(0, (step["name"], json.loads(step["result"][0]["text"])))
             return self._after_tools(results)
         notes, _, words = last["content"][0]["text"].rpartition("\n")
+        self._heard = words
         return self._after_words(to_english_letters(words), "interrupted" in notes)
 
     def _after_words(self, words: str, interrupted: bool) -> Answer:
@@ -139,6 +150,9 @@ class PracticeAI:
         if unclear_before == 3 and _YES.search(words) and not _NO.search(words):
             return self._use(("note_outcome", {"kind": "human_request", "details": "The AI couldn't understand him"}))
 
+        if _UPSET.search(words) and not _QUANTITY.search(words):
+            about = {"product_sku": self._unavailable} if self._unavailable else {}
+            return self._use(("note_reaction", {"mood": "frustrated", "their_words": self._heard} | about))
         offered = (self._about, self._offer)
         items, unclear = self._items(words)
         if interrupted and offered[1] and offered[0] not in [self._about, *(item[0] for item in items)]:
@@ -209,12 +223,15 @@ class PracticeAI:
             return _say(self._phrase("change"))
         if name == "note_outcome":
             return self._goodbye("person")
+        if name == "note_reaction":
+            return self._next(self._phrase("sorry"))
 
         said = []
         for _, item in results:
             product = f"{item.get('product', '')} {item.get('pack_size', '')}".strip()
             if item["status"] in ("ask_pieces", "out_of_stock", "not_enough_stock", "check_quantity"):
                 self._offer = item.get("heard_units", 0)
+                self._unavailable = item["sku"] if item["status"] in ("out_of_stock", "not_enough_stock") else ""
                 units = item.get("heard_units", item.get("available_units"))
                 return _say(" ".join([*said, self._phrase(item["status"], product=product, units=units)]))
             said.append(self._phrase("added" if item.get("units") else "removed", product=product, units=item.get("units")))
@@ -227,7 +244,7 @@ class PracticeAI:
             if self._about and product.sku == self._about.sku:
                 continue
             self._about, self._offer = product, units
-            suggestion = self._phrase("suggest", product=f"{product.name} {product.pack_size}", units=units)
+            suggestion = self._phrase("back" if product.sku in self._back else "suggest", product=f"{product.name} {product.pack_size}", units=units)
             return _say(f"{before} {suggestion}".strip())
         self._about, self._offer = None, 0
         return _say(f"{before} {self._phrase('more')}".strip())

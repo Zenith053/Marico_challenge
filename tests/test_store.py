@@ -10,6 +10,7 @@ from sales_brain.call_list import Reason, call_list, check_shop
 from sales_brain.cross_sell import pick_new_product
 from sales_brain.data import Callback, load
 from sales_brain.live_call import LiveCall
+from sales_brain.share import fair_shares
 from sales_brain.shelf import estimate
 from sales_brain.store import Store
 from sales_brain.suggest import plan
@@ -281,6 +282,85 @@ def test_note_trial_needs_a_product_he_has_bought(calls):
     assert call.note_trial("P001", "great")["status"] == "unknown_result"
 
 
+# What he couldn't get, and how he reacted. Livon Serum 100 ml (P012) is out of stock at D001.
+
+ANGRY = "kabhi saaman rehta hi nahi hai"
+
+
+def test_what_he_could_not_get_is_offered_first_once_it_is_back(calls, store):
+    call = calls.start()
+    assert call.set_item("P012", 6)["status"] == "out_of_stock"
+    call.note_reaction("frustrated", ANGRY, "P012")
+    memory = calls.data().memory_of("R003")
+    assert (memory.missed["P012"].wanted, memory.missed["P012"].got, memory.upset) == (6, 0, True)
+
+    day = later(2)
+    text = for_shop(calls.data(day), "R003", day)
+    assert f'On 20 November they were frustrated and said: "{ANGRY}"' in text
+    assert "still has none. Don't bring it up." in text and "## Back in stock" not in text
+    assert Reason.BACK_IN_STOCK not in check_shop(calls.data(day), "R003", day).reasons
+
+    assert store.set_stock("D001", "P012", 40)
+    data = calls.data(day)
+    assert [(b.product.sku, b.units) for b in plan(data, "R003", today=day).back] == [("P012", 6)]
+    assert "(P012): on 20 November they wanted 6 and got none, suggest 6" in for_shop(data, "R003", day)
+    assert Reason.BACK_IN_STOCK in check_shop(data, "R003", day).reasons
+
+    calls.order(day=day, P012=6)
+    assert not calls.data(day).memory_of("R003").missed
+
+
+def test_he_is_put_only_a_little_ahead(calls, store):
+    before = check_shop(calls.data(later(1)), "R003", later(1))
+    assert before.weight == 1
+    call = calls.start()
+    call.set_item("P012", 1)
+    store.set_stock("D001", "P012", 40)
+    assert check_shop(calls.data(later(1)), "R003", later(1)).weight == pytest.approx(1.1)
+    call.note_reaction("frustrated", ANGRY)
+    upset = check_shop(calls.data(later(1)), "R003", later(1))
+    assert upset.weight == pytest.approx(1.2)
+    assert upset.priority == pytest.approx(upset.sales_at_risk_inr * 1.2)
+    calls.start(day=later(1)).note_reaction("pleased", "bahut badhiya")
+    assert not calls.data(later(1)).memory_of("R003").upset
+
+
+def test_being_upset_alone_does_not_change_the_order_of_calls(calls):
+    calls.start().note_reaction("frustrated", "bahut mehenga hai")
+    assert check_shop(calls.data(later(1)), "R003", later(1)).weight == 1
+
+
+def test_his_share_of_a_short_product_is_a_little_bigger(calls, store):
+    share = fair_shares(calls.data(), "R003")["P006"]  # Saffola Gold: 13 in stock, short for everyone
+    call = calls.start()
+    assert call.set_item("P006", 20)["status"] == "not_enough_stock"
+    bigger = fair_shares(calls.data(), "R003")["P006"]
+    assert share < bigger < 13
+
+
+def test_a_smaller_number_that_fits_is_not_a_miss(calls):
+    call = calls.start()
+    call.set_item("P001", 500)  # 134 in stock, so perhaps we heard it wrong
+    assert change(call, P001=10) == "ok"
+    assert not calls.data().memory_of("R003").missed
+    call = calls.start("R004")
+    call.set_item("P006", 20)
+    assert change(call, P006=13) == "ok"  # he took all there was
+    missed = calls.data().memory_of("R004").missed["P006"]
+    assert (missed.wanted, missed.got) == (20, 13)
+
+
+def test_it_is_forgotten_when_he_turns_it_down_or_after_a_while(calls, store):
+    calls.start().set_item("P012", 6)
+    assert calls.data(later(60)).memory_of("R003").missed
+    assert not calls.data(later(61)).memory_of("R003").missed
+    store.set_stock("D001", "P012", 40)
+    calls.start(day=later(1))  # he answered, but the call went nowhere
+    assert calls.data(later(1)).memory_of("R003").missed
+    calls.order(day=later(2), P001=10)  # we offered it and he left it out
+    assert not calls.data(later(2)).memory_of("R003").missed
+
+
 # What the AI is told
 
 def test_the_ai_is_told_about_an_open_complaint(calls, store):
@@ -321,6 +401,15 @@ def test_command_line(calls, capsys):
     assert store_module.main(["done", "1"]) == 0
     assert store_module.main(["done", "1"]) == 1
     assert store_module.main(["what"]) == 2
+    call = calls.start("R004")
+    call.set_item("P012", 6)
+    call.note_reaction("frustrated", ANGRY)
+    assert store_module.main(["stock", "D001", "P012", "40"]) == 0
+    assert store_module.main(["stock", "D001", "P999", "40"]) == 1
+    capsys.readouterr()
+    store_module.main([])
+    shown = capsys.readouterr().out
+    assert "wanted 6 Livon Serum 100 ml (P012), got 0, 40 in stock now" in shown and f'frustrated, "{ANGRY}"' in shown
     calls.store.close()
     assert store_module.main(["reset"]) == 0
     assert not settings.DATABASE.exists()

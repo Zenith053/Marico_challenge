@@ -6,7 +6,7 @@
 import re
 
 from sales_brain import logs
-from sales_brain.live_call import OUTCOMES, TRIAL_RESULTS, LiveCall
+from sales_brain.live_call import MOODS, OUTCOMES, TRIAL_RESULTS, LiveCall
 
 _SKU = {"type": "string", "description": "The product's code from the product list, such as P001"}
 
@@ -20,7 +20,7 @@ _NO = re.compile(
 
 
 def _tool(name: str, description: str, **properties) -> dict:
-    optional = {"callback_day", "callback_time"}
+    optional = {"callback_day", "callback_time", "product_sku"}
     return {
         "type": "function",
         "name": name,
@@ -118,6 +118,16 @@ DECLARATIONS = [
         result={"type": "string", "enum": list(TRIAL_RESULTS)},
     ),
     _tool(
+        "note_reaction",
+        "Remember how they reacted, so that the next call starts better. Use it when they are clearly "
+        "frustrated or pleased, or say something worth knowing next time, such as 'kabhi saaman rehta hi "
+        "nahi hai'. Not for ordinary answers. Don't tell them you are noting it. "
+        "not_their_words: copy the words exactly as they said them.",
+        mood={"type": "string", "enum": list(MOODS), "description": "neutral if it is only useful to know"},
+        their_words={"type": "string", "description": "The important part, copied exactly, at most one sentence"},
+        product_sku={"type": "string", "description": "The product they couldn't get, if it was about one"},
+    ),
+    _tool(
         "end_call",
         "Hang up. Use it in the same reply as your thanks, once there is nothing more to talk about. After a "
         "short pause the phone system says closing_line and hangs up, unless they speak again. "
@@ -140,6 +150,7 @@ class Toolbox:
     def __init__(self, call: LiveCall):
         self._call = call
         self._words = ""  # what he said last
+        self._all_words: set[str] = set()  # everything he has said on this call
         self._read_this_turn = False
         self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
         self._unusual: list[dict] = []  # quantities to check with him before adding them
@@ -154,6 +165,7 @@ class Toolbox:
         if self._read_this_turn and (unheard or (also_said and not also_said.endswith("?"))):
             self._read_again = True
         self._words = words
+        self._all_words |= _split(words)
         self._read_this_turn = False
         self._unusual.clear()
 
@@ -174,6 +186,8 @@ class Toolbox:
             elif self._read_again:
                 too_early = "read_back_first"
             arguments = {}  # their_answer was only for this check
+        elif name == "note_reaction" and not self._are_his(arguments["their_words"]):
+            too_early = "not_their_words"
         elif name == "set_item" and arguments in self._unusual:
             too_early = "check_quantity"
         if too_early:
@@ -190,6 +204,16 @@ class Toolbox:
         if answer["status"] == "check_quantity":
             self._unusual.append(arguments)
         return answer
+
+
+    def _are_his(self, quote: str) -> bool:
+        """The AI may shorten what he said, but not make it up."""
+        words = _split(quote)
+        return bool(words) and len(words & self._all_words) >= 0.8 * len(words)
+
+
+def _split(text: str) -> set[str]:
+    return set(re.sub(r"[.,!?;:\"'()।…-]", " ", text.lower()).split())
 
 
 def _only_the_question(missed: str) -> bool:

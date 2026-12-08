@@ -9,8 +9,13 @@ from collections import Counter
 from datetime import date
 
 from sales_brain import settings
-from sales_brain.data import Data
+from sales_brain.data import Data, Memory
 from sales_brain.shelf import shelf
+
+
+def extra_weight(memory: Memory) -> float:
+    """How much more a shop counts for a product it couldn't get last time. 1.1 means 10% more."""
+    return 1 + settings.EXTRA_FOR_MISSED + (settings.EXTRA_IF_UPSET if memory.upset else 0)
 
 
 def fair_shares(
@@ -26,6 +31,7 @@ def fair_shares(
         if shop.distributor_id == distributor_id and shop.id != retailer_id and not shop.do_not_call:
             for item in shelf(data, shop.id, today=today):
                 others[item.sku] += _need(item.daily_sales, item.units_left)
+    memory = data.memory_of(retailer_id)
     mine = {item.sku: item for item in shelf(data, retailer_id, reported_left, today)}
 
     shares = {}
@@ -35,6 +41,8 @@ def fair_shares(
             continue
         item = mine.get(sku)
         need = _need(item.daily_sales, item.units_left) if item else 0
+        if missed := memory.missed.get(sku):
+            need = max(need, (missed.wanted or 0) - missed.got) * extra_weight(memory)
         spare = stock - others[sku]
         if need > spare:  # not enough for everyone, so divide it by need
             spare = stock * need / (need + others[sku])

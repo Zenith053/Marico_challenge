@@ -61,6 +61,14 @@ DAYS_AFTER_NO = 3
 # Don't offer a new product again for this many calls after he didn't take it.
 CALLS_AFTER_REFUSAL = 3
 
+# How long we remember what he said and what he couldn't get.
+REMEMBER_DAYS = 60
+
+# If he couldn't get a product he wanted, put him a little ahead of other shops once it is back:
+# in the call list, and in sharing that product. A little more if he was upset. Our assumptions.
+EXTRA_FOR_MISSED = 0.10
+EXTRA_IF_UPSET = 0.10
+
 # The most calls in one day, for the 97 shops we can call.
 CALLS_PER_DAY = 20
 

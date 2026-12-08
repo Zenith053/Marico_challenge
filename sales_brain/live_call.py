@@ -25,6 +25,7 @@ OUTCOMES = (
 )
 # With one of these noted, a call can end while an order is still open.
 CLOSING_OUTCOMES = {"callback", "human_request", "do_not_call", "wrong_number", "not_interested"}
+MOODS = ("frustrated", "pleased", "neutral")
 TRIAL_RESULTS = ("selling", "not_selling", "too_early")
 
 
@@ -191,6 +192,24 @@ class LiveCall:
             self.notes.append(note)
         return self._done("note_outcome", {"status": "ok", "kind": kind}, **asked)
 
+    def note_reaction(self, mood: str, their_words: str, product_sku: str = "") -> dict:
+        """Remember how he reacted, for the next call. `mood` is one of MOODS. `product_sku` is the
+        product he couldn't get, if it was about that."""
+        words = " ".join(their_words.replace('"', "'").split())[:200]
+        asked = {"mood": mood, "product_sku": product_sku}  # his words stay out of the log
+        if mood not in MOODS:
+            answer = {"status": "unknown_mood", "moods": list(MOODS)}
+        elif product_sku and product_sku not in self._data.products:
+            answer = {"status": "unknown_product"}
+        else:
+            if self._store:
+                self._store.save_reaction(self.call_id, mood, words)
+                product = self._data.products.get(product_sku)
+                if product and self._stock(product_sku) < product.min_order_units:
+                    self._store.save_missed(self.call_id, product_sku, None)
+            answer = {"status": "ok"}
+        return self._done("note_reaction", answer, **asked)
+
     def end_call(self, closing_line: str) -> dict:
         """End the call after a goodbye. `closing_line` is said last, just before hanging up.
 
@@ -276,9 +295,12 @@ class LiveCall:
             return {"status": "ask_pieces"} | self._line(sku)
         if units == 0:
             was_ordered = self._order.pop(sku, None) is not None
+            self._remember_missed(sku, None)
             return {"status": "ok" if was_ordered else "not_in_order"} | self._line(sku)
 
         stock = self._stock(sku)
+        if stock < max(units, product.min_order_units):
+            self._remember_missed(sku, units)
         if stock < product.min_order_units:
             return {"status": "out_of_stock"} | self._line(sku) | self._instead_of(product)
         if units > stock:
@@ -291,7 +313,18 @@ class LiveCall:
 
         self._asked_to_check = None
         self._order[sku] = units
+        if units < stock:  # he could have had more, so he isn't missing any
+            self._remember_missed(sku, None)
         return {"status": "ok"} | self._line(sku)
+
+    def _remember_missed(self, sku: str, wanted: int | None) -> None:
+        """He wanted this many and can't have them. None: he isn't missing any after all."""
+        if self._store is None:
+            return
+        if wanted is None:
+            self._store.forget_missed(self.call_id, sku)
+        else:
+            self._store.save_missed(self.call_id, sku, wanted)
 
     def _is_unusual(self, sku: str, units: int) -> bool:
         """Far more than he usually takes. We can't tell for products he has never bought."""
