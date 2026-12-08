@@ -68,6 +68,10 @@ def test_the_ai_cannot_confirm_before_he_answers_the_read_back(tools, call):
     ("nahi rehne do", "clear_yes", "not_a_yes"),
     ("नहीं", "clear_yes", "not_a_yes"),
     ("ruko zara", "clear_yes", "not_a_yes"),
+    ("வேண்டாம், அப்புறம் பாக்கலாம்", "clear_yes", "not_a_yes"),
+    ("না।", "clear_yes", "not_a_yes"),
+    ("আমার নামে পাঠান, ঠিক আছে", "clear_yes", "ok"),  # "নামে" only begins like "না"
+    ("நல்லது, அனுப்புங்க", "clear_yes", "ok"),
     ("vaddu", "no", "not_a_yes"),
     ("hmm", "unclear", "not_a_yes"),
     ("haan theek hai confirm", "clear_yes", "ok"),

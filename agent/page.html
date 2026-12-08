@@ -179,22 +179,60 @@ let voiceWaits = 0;  // how often we have waited for Chrome's list of voices
 let microphone = true;  // false once Chrome has failed to listen on this call
 let track = null;  // the microphone with our own voice removed
 
-// Words that don't need an answer while we are talking. Anything else stops us.
+// Small words that the page must react to at once, without waiting for the AI. While we are talking,
+// `yes`, `nod` and, during a read-back, `goAhead` don't stop us. Anything else does.
+// "Ek minute, dekhta hoon" means he is thinking: it needs a `moment` word, and the rest in `momentToo`.
+// Hindi and English count on every call, and the others only when the call is in that language.
+const COMMON = {
+  yes: "haan han haanji ji yes yeah ok okay theek thik sahi bilkul हां हाँ हा हांजी जी यस ओके ठीक सही बिल्कुल बिलकुल",
+  nod: "hmm hm achha accha acha hai right हम्म हम हूं अच्छा है",
+  goAhead: "kar do bhej confirm kardo dijiye kijiye कर दो भेज कंफर्म कन्फर्म दीजिए कीजिए",
+  stop: "no nahi nahin ruko rukiye ruk wait stop नहीं नही रुको रुकिए रुक",
+  bye: "bye byebye namaste namaskar dhanyavaad dhanyawad shukriya thanks thank you goodbye rakho rakhiye "
+    + "बाय नमस्ते नमस्कार धन्यवाद शुक्रिया थैंक थैंक्स यू रखो रखिए",
+  moment: "hmm hm minute minutes second ruko rukiye wait dekhta dekhti dekh sochta sochti sochne check think "
+    + "हम्म मिनट मिनिट सेकंड सेकेंड रुको रुकिए रुकना वेट देखता देखती देखने देख सोचता सोचती सोचने सोच चेक",
+  momentToo: "ek do ji haan zara jara main mujhe leta leti loon lun hoon hun de dijiye let me see a one just please hold on "
+    + "एक दो 1 2 जी हां ज़रा जरा मैं मुझे लेता लेती लूं हूं दे दीजिए करता करती प्लीज",
+};
+// Not yet checked by native speakers. A missing word only makes us stop when we didn't need to.
+const BY_LANGUAGE = {
+  Tamil: { yes: "ஆமா ஆமாம் ஆமாங்க சரி சரிங்க ஓகே", nod: "ம் ம்ம் அப்படியா", goAhead: "பண்ணுங்க அனுப்புங்க போடுங்க கன்ஃபார்ம் கன்பார்ம்",
+    stop: "இல்ல இல்லை வேண்டாம் வேணாம் நில்லுங்க இருங்க", bye: "நன்றி வணக்கம் பை வைக்கிறேன் வைங்க",
+    moment: "நிமிஷம் நிமிடம் செகண்ட் இருங்க பாக்குறேன் பார்க்கிறேன் யோசிக்கிறேன் செக்", momentToo: "ஒரு கொஞ்சம் நான் பண்றேன்" },
+  Telugu: { yes: "అవును అవునండి సరే సరేనండి అలాగే ఓకే", nod: "ఊ ఆ హ్మ్ అలాగా", goAhead: "చేయండి పంపండి పంపించండి కన్ఫర్మ్",
+    stop: "లేదు వద్దు కాదు ఆగండి ఆగు", bye: "ధన్యవాదాలు నమస్తే నమస్కారం బై ఉంటాను",
+    moment: "నిమిషం సెకండ్ ఆగండి ఉండండి చూస్తాను చూస్తా ఆలోచిస్తాను చెక్", momentToo: "ఒక ఒక్క కొంచెం నేను చేస్తాను" },
+  Kannada: { yes: "ಹೌದು ಹೌದ್ರಿ ಸರಿ ಆಯ್ತು ಓಕೆ", nod: "ಹಾ ಹಾಂ ಹ್ಮ್ ಹೌದಾ", goAhead: "ಮಾಡಿ ಕಳಿಸಿ ಕಳುಹಿಸಿ ಕನ್ಫರ್ಮ್",
+    stop: "ಇಲ್ಲ ಬೇಡ ನಿಲ್ಲಿ ಇರಿ", bye: "ಧನ್ಯವಾದ ಧನ್ಯವಾದಗಳು ನಮಸ್ಕಾರ ನಮಸ್ತೆ ಬೈ",
+    moment: "ನಿಮಿಷ ಸೆಕೆಂಡ್ ಇರಿ ನೋಡ್ತೀನಿ ನೋಡುತ್ತೇನೆ ಯೋಚಿಸ್ತೀನಿ ಚೆಕ್", momentToo: "ಒಂದು ಸ್ವಲ್ಪ ನಾನು ಮಾಡ್ತೀನಿ" },
+  Malayalam: { yes: "അതെ ശരി ഉവ്വ് ഓക്കേ ഓകെ", nod: "ആ ഉം മ്മ് ആണോ", goAhead: "ചെയ്തോളൂ ചെയ്യൂ അയച്ചോളൂ അയക്കൂ കൺഫേം",
+    stop: "ഇല്ല വേണ്ട അല്ല നിൽക്കൂ നിക്ക്", bye: "നന്ദി നമസ്കാരം നമസ്തേ ബൈ",
+    moment: "നിമിഷം മിനിറ്റ് സെക്കൻഡ് നിൽക്കൂ നോക്കട്ടെ ആലോചിക്കട്ടെ ചെക്ക്", momentToo: "ഒരു ഒന്ന് ഞാൻ ചെയ്യട്ടെ" },
+  Marathi: { yes: "हो होय बरं बरोबर चालेल ठीके", nod: "हं आहे", goAhead: "करा पाठवा द्या करून",
+    stop: "नको नाही थांबा थांब", bye: "आभारी ठेवतो ठेवते ठेवा",
+    moment: "थांबा थांब बघतो बघते पाहतो पाहते विचार", momentToo: "मी करतो करते" },
+  Gujarati: { yes: "હા હાજી જી સારું બરાબર ઠીક ઓકે", nod: "હમ્મ હં અચ્છા છે", goAhead: "કરો કરી દો મોકલો આપો કન્ફર્મ",
+    stop: "ના નહીં નથી થોભો રહો", bye: "આભાર નમસ્તે આવજો બાય",
+    moment: "મિનિટ સેકન્ડ થોભો રહો જોઉં વિચારું ચેક", momentToo: "એક જરા હું છું ઊભા કરું" },
+  Bengali: { yes: "হ্যাঁ হ্যা হাঁ জি ঠিক ওকে", nod: "হুম হুঁ আচ্ছা আছে", goAhead: "করুন দিন পাঠান করে কনফার্ম",
+    stop: "না দাঁড়ান দাঁড়াও থামুন থামো", bye: "ধন্যবাদ নমস্কার বাই রাখছি রাখি",
+    moment: "মিনিট সেকেন্ড দাঁড়ান দাঁড়াও দেখি দেখছি ভাবছি চেক", momentToo: "এক একটু আমি করছি" },
+  Odia: { yes: "ହଁ ଆଜ୍ଞା ହଉ ଠିକ ଓକେ", nod: "ହୁଁ ଆଚ୍ଛା ଅଛି", goAhead: "କରନ୍ତୁ ଦିଅନ୍ତୁ ପଠାନ୍ତୁ କରି କନଫର୍ମ",
+    stop: "ନା ନାହିଁ ରୁହନ୍ତୁ ରୁହ", bye: "ଧନ୍ୟବାଦ ନମସ୍କାର ବାଏ ରଖୁଛି",
+    moment: "ମିନିଟ ମିନିଟ୍ ସେକେଣ୍ଡ ରୁହନ୍ତୁ ରୁହ ଦେଖୁଛି ଭାବୁଛି", momentToo: "ଗୋଟେ ଏକ ଟିକେ ମୁଁ" },
+  Assamese: { yes: "হয় অঁ ঠিক বাৰু ওকে", nod: "হুম আচ্ছা আছে", goAhead: "কৰক দিয়ক পঠাওক কৰি কনফাৰ্ম",
+    stop: "নাই নহয় নালাগে ৰওক ৰবা", bye: "ধন্যবাদ নমস্কাৰ বাই",
+    moment: "মিনিট ছেকেণ্ড ৰওক ৰবা চাওঁ ভাবোঁ", momentToo: "এক এটা অলপ মই" },
+};
 const wordSet = text => new Set(text.split(" ").map(plain));
-const YES = wordSet("haan han haanji ji yes yeah ok okay theek thik sahi bilkul हां हाँ हा हांजी जी यस ओके ठीक सही बिल्कुल बिलकुल");
-const NODS = wordSet("hmm hm achha accha acha hai right हम्म हम हूं अच्छा है");
-const GO_AHEAD = wordSet("kar do bhej confirm kardo dijiye kijiye कर दो भेज कंफर्म कन्फर्म दीजिए कीजिए");
-const STOP = wordSet("no nahi nahin ruko rukiye ruk wait stop नहीं नही रुको रुकिए रुक");
-const FAREWELL = wordSet("bye byebye namaste namaskar dhanyavaad dhanyawad shukriya thanks thank you goodbye rakho rakhiye "
-  + "बाय नमस्ते नमस्कार धन्यवाद शुक्रिया थैंक थैंक्स यू रखो रखिए");
-// "Ek minute, dekhta hoon" means he is thinking. It needs one of the first group.
-const MOMENT = wordSet("hmm hm minute minutes second ruko rukiye wait dekhta dekhti dekh sochta sochti sochne check think "
-  + "हम्म मिनट मिनिट सेकंड सेकेंड रुको रुकिए रुकना वेट देखता देखती देखने देख सोचता सोचती सोचने सोच चेक");
-const MOMENT_TOO = wordSet("ek do ji haan zara jara main mujhe leta leti loon lun hoon hun de dijiye let me see a one just please hold on "
-  + "एक दो 1 2 जी हां ज़रा जरा मैं मुझे लेता लेती लूं हूं दे दीजिए करता करती प्लीज");
+const COMMON_SETS = Object.fromEntries(Object.entries(COMMON).map(([kind, text]) => [kind, wordSet(text)]));
+const LANGUAGE_SETS = Object.fromEntries(Object.entries(BY_LANGUAGE).map(([name, kinds]) =>
+  [name, Object.fromEntries(Object.entries(kinds).map(([kind, text]) => [kind, wordSet(text)]))]));
+const is = (word, ...kinds) => kinds.some(kind => COMMON_SETS[kind].has(word) || LANGUAGE_SETS[language]?.[kind].has(word));
 
 function plain(word) {  // the same word can be typed with different marks
-  return word.toLowerCase().normalize("NFD").replace(/\u093c/g, "").replace(/\u0901/g, "\u0902");
+  return word.toLowerCase().normalize("NFD").replace(/[\u093c\u200b-\u200d]/g, "").replace(/\u0901/g, "\u0902");
 }
 
 function wordsOf(text) {
@@ -225,15 +263,15 @@ function judge(heard, ours, reading, final = true) {
   const ourSounds = ours.map(sound).join("");
   for (let i = 0; i < words.length; i++) {
     let end = i, sounds = "";
-    while (end < words.length && isNew[end] && !/\d/.test(words[end]) && !STOP.has(words[end]) && !YES.has(words[end])) sounds += sound(words[end++]);
+    while (end < words.length && isNew[end] && !/\d/.test(words[end]) && !is(words[end], "stop", "yes")) sounds += sound(words[end++]);
     const unfinished = !final && end === words.length;
     if (end > i && sounds.length >= (unfinished ? 1 : 3) && ourSounds.includes(sounds)) isNew.fill(false, i, end);
     i = Math.max(i, end - 1);
   }
   const fresh = words.filter((_, i) => isNew[i]);
-  const matters = fresh.filter(word => !YES.has(word) && !NODS.has(word) && !(reading && GO_AHEAD.has(word)));
-  if (!matters.length) return fresh.some(word => YES.has(word)) ? "yes" : "nothing";
-  if (matters.some(word => STOP.has(word))) return "stop";
+  const matters = fresh.filter(word => !is(word, "yes", "nod") && !(reading && is(word, "goAhead")));
+  if (!matters.length) return fresh.some(word => is(word, "yes")) ? "yes" : "nothing";
+  if (matters.some(word => is(word, "stop"))) return "stop";
   const echo = words.length - fresh.length;
   return matters.length === 1 && echo >= 2 ? "nothing" : "stop";  // probably us, with one word heard wrongly
 }
@@ -256,7 +294,7 @@ function withoutOurWords(heard, ours) {  // drop three or more words in a row th
 
 function wantsAMoment(text) {
   const words = wordsOf(text);
-  return words.some(word => MOMENT.has(word)) && words.every(word => MOMENT.has(word) || MOMENT_TOO.has(word));
+  return words.some(word => is(word, "moment")) && words.every(word => is(word, "moment", "momentToo"));
 }
 
 function setState(text, look = "") {
@@ -528,7 +566,7 @@ function hear(quickEnds = 0) {
   const finish = () => {
     if (mine !== recognition) return;
     stopListening();
-    const onlyBye = wordsOf(heard).every(word => FAREWELL.has(word) || YES.has(word) || NODS.has(word));
+    const onlyBye = wordsOf(heard).every(word => is(word, "bye", "yes", "nod"));
     if (onlyBye && (closing || leaving === "finished")) answerBye(heard);
     else if (wantsAMoment(heard)) giveHimAMoment(heard);
     else sendWords(heard);

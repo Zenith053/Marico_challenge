@@ -4,6 +4,7 @@
 """
 
 import re
+import unicodedata
 
 from sales_brain import logs
 from sales_brain.live_call import MOODS, OUTCOMES, TRIAL_RESULTS, LiveCall
@@ -17,6 +18,20 @@ _NO = re.compile(
     r"|नहीं|नही|मत|रुको|रुकिए|रहने|कैंसल",
     re.IGNORECASE,
 )
+# "No", "don't want" and "wait" in the other languages. Whole words only, because some are very short.
+_NO_WORDS = {
+    unicodedata.normalize("NFC", word) for word in (
+        "இல்ல இல்லை வேண்டாம் வேணாம் நில்லுங்க இருங்க లేదు వద్దు కాదు ఆగండి ఆగు ಇಲ್ಲ ಬೇಡ ನಿಲ್ಲಿ ಇರಿ "
+        "ഇല്ല വേണ്ട അല്ല നിൽക്കൂ നിക്ക് नको नाही थांबा थांब ના નહીં નથી થોભો "
+        "না দাঁড়ান দাঁড়াও থামুন থামো নাই নহয় নালাগে ৰওক ৰবা ନା ନାହିଁ ରୁହନ୍ତୁ ରୁହ"
+    ).split()
+}
+
+
+def _says_no(words: str) -> bool:
+    plain = re.sub("[\u200b-\u200d]", "", unicodedata.normalize("NFC", words))
+    # Vowel signs aren't letters to Python, so the Indian scripts are listed as a range.
+    return bool(_NO.search(plain)) or not _NO_WORDS.isdisjoint(re.split(r"[^\w\u0900-\u0963\u0966-\u0dff]+", plain))
 
 
 def _tool(name: str, description: str, **properties) -> dict:
@@ -182,7 +197,7 @@ class Toolbox:
         if name == "confirm_order":
             if self._read_this_turn:
                 too_early = "wait_for_yes"
-            elif arguments["their_answer"] != "clear_yes" or _NO.search(self._words):
+            elif arguments["their_answer"] != "clear_yes" or _says_no(self._words):
                 too_early = "not_a_yes"
             elif self._read_again:
                 too_early = "read_back_first"
