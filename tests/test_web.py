@@ -86,10 +86,12 @@ def test_the_order_updates_live_until_it_is_confirmed(page, workbook):
         phone.say("Parachute 500 ml 10 aur Saffola Honey 4")
         assert [t["order"]["total_inr"] for t in phone.tools] == [1760, 2480]
         assert phone.tools[-1]["order"]["status"] == "taking"
+        assert phone.tools[-1]["added"] == {"product": "Saffola Honey", "units": 4}  # for the waiting lines
         phone.say("Saffola Honey 6")
         assert phone.tools[-1]["order"]["total_inr"] == 2840
         assert "2,840" in phone.say("bas")
         assert phone.closing == ""
+        assert [t["added"] for t in phone.tools] == [None]
         phone.say("haan")
         assert phone.tools[-1]["order"]["status"] == "confirmed"
         assert "phone rakhta hoon" in phone.closing

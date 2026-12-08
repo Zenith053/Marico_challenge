@@ -1,6 +1,7 @@
 """One call: passes the shopkeeper's words to the AI, runs its tools, and returns what it says."""
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -14,6 +15,8 @@ from sales_brain.store import Store
 from sales_brain.suggest import plan
 
 PICKED_UP = "(The shopkeeper has picked up the phone. Start the call.)"
+# Gemini ends almost every sentence with "ji", even when told not to.
+_JI = re.compile(r"\s+(?:जी|ji)(?=\s*(?:[,.?!।]|$))", re.IGNORECASE)
 MOST_ROUNDS = 8  # of tool requests before the AI must speak; more means it is stuck
 
 
@@ -74,7 +77,7 @@ class Conversation:
         """
         if self._store and not self._answered:
             self._store.answered(self.call.call_id)
-            self._answered = True
+        self._answered = True
         missed = "" if heard is None else self._reply.text[max(0, heard) :].strip()
         notes = ""
         if missed:
@@ -90,6 +93,10 @@ class Conversation:
         self._reply = Reply()
         return self.try_again()
 
+    def _less_ji(self, text: str) -> str:
+        """Keep "ji" in the greeting only."""
+        return _JI.sub("", text) if self._answered else text
+
     def hang_up(self) -> None:
         """End the call. If the AI is still working, it can't change the order any more."""
         self._ended = True
@@ -102,7 +109,7 @@ class Conversation:
             if self._ended:
                 raise CallEnded
             self._history += answer.steps
-            reply.text = f"{reply.text} {answer.text}".strip()
+            reply.text = f"{reply.text} {self._less_ji(answer.text)}".strip()
             if not answer.requests:
                 return reply
             closing, all_ok = "", True
@@ -115,7 +122,7 @@ class Conversation:
                 self._history.append(gemini.tool_result(request, json.dumps(result, ensure_ascii=False)))
                 all_ok = all_ok and result["status"] == "ok"
                 if request.name == "end_call" and all_ok:
-                    closing = request.arguments["closing_line"].strip()
+                    closing = self._less_ji(request.arguments["closing_line"].strip())
             if closing and all_ok:  # the goodbye has been said, so the AI needn't speak again
                 reply.closing = closing
                 return reply

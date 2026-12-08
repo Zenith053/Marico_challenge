@@ -161,7 +161,7 @@ let alsoSaid = "";  // what the page said by itself since the reply
 let hasSpoken = false;  // he has said something on this call
 
 // Waiting, in milliseconds
-const SLOW_REPLY = 1500, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so say something
+const SLOW_REPLY = 2800, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so say something
 const QUIET = 6000, STILL_QUIET = 10000;  // he says nothing
 const THINKING = 25000;  // he asked for a moment
 const AFTER_GOODBYE = 3000, AFTER_LAST_LINE = 1500;  // time to say one more thing before we hang up
@@ -169,11 +169,13 @@ const AFTER_GOODBYE = 3000, AFTER_LAST_LINE = 1500;  // time to say one more thi
 const FILLERS = {
   Hindi: { wait: ["एक second।", "अच्छा, एक second।", "एक minute, देखता हूँ।", "अच्छा, देख रहा हूँ।"],
     stock: ["एक second, stock देख रहा हूँ।", "रुकिए, stock देख लेता हूँ।"],
+    added: ["एक minute, {items}, यह हो गया आपका।", "अच्छा, {items} लिख लिए।"], item: "{product} के {units} piece", and: " और ",
     longer: ["थोड़ा time लग रहा है, line पर रहिए।", "माफ़ कीजिए, थोड़ा slow चल रहा है।", "बस, दो second और।"],
     calm: ["आराम से देख लीजिए, मैं line पर हूँ।", "कोई जल्दी नहीं, देख लीजिए।"], confirm: "तो order confirm कर दूँ?", hello: "Hello?",
     leave: "लगता है आप busy हैं, मैं बाद में call करता हूँ। अभी phone रख रहा हूँ, नमस्ते!", bye: "ठीक है, मैं phone रखता हूँ। नमस्ते!" },
   English: { wait: ["One second.", "Just a moment.", "Let me see."],
     stock: ["One second, I'm checking the stock.", "Let me check the stock."],
+    added: ["One minute, {items}, that's done.", "All right, {items}, noted."], item: "{units} pieces of {product}", and: " and ",
     longer: ["It's taking a little longer, please stay on the line.", "Sorry, it's a bit slow today.", "Just two more seconds."],
     calm: ["Take your time, I'm on the line.", "No hurry, have a look."], confirm: "So, shall I confirm the order?", hello: "Hello?",
     leave: "You seem to be busy, so I'll call another time. I'm putting the phone down now. Goodbye!", bye: "All right, I'm putting the phone down now. Goodbye!" },
@@ -181,6 +183,7 @@ const FILLERS = {
 const lastFiller = {};
 let slowTimer = null, quietTimer = null, filler = Promise.resolve(), opening = Promise.resolve();
 let checkedStock = false;  // the AI has used the stock in this turn
+let added = [];  // what went into the order in this turn, if the AI hasn't started reading the order
 let voiceWaits = 0;  // how often we have waited for Chrome's list of voices
 let microphone = true;  // false once Chrome has failed to listen on this call
 let track = null;  // the microphone with our own voice removed
@@ -719,9 +722,16 @@ function giveHimAMoment(words) {
   talkAloud(text, false, THINKING, 1);
 }
 
-function pick(phrases, kind) {
-  const others = phrases[kind].filter(phrase => phrase !== lastFiller[kind]);
+function pick(phrases, kind, more = []) {
+  const others = [...phrases[kind], ...more].filter(phrase => phrase !== lastFiller[kind]);
   return lastFiller[kind] = others[Math.floor(Math.random() * others.length)];
+}
+
+// Sometimes we use the wait to say what has just gone into the order.
+function pickWait(phrases) {
+  const text = pick(phrases, checkedStock ? "stock" : "wait", added.length && added.length < 3 ? phrases.added : []);
+  const items = added.map(item => phrases.item.replace("{product}", item.product).replace("{units}", item.units));
+  return text.replace("{items}", items.join(phrases.and));
 }
 
 function sayBetween(text) {
@@ -735,7 +745,7 @@ function coverDelay(longer = false) {
   slowTimer = setTimeout(() => {
     const phrases = FILLERS[language];
     if (!phrases || !$("waiting")) return;
-    const text = pick(phrases, longer ? "longer" : checkedStock ? "stock" : "wait");
+    const text = longer ? pick(phrases, "longer") : pickWait(phrases);
     line(text, "ai");
     line("...", "ai").id = "waiting";
     filler = speak(text).then(() => { speaking = null; });
@@ -881,6 +891,8 @@ function call(shopId) {
       showShops();
     } else if (news.type === "tool") {
       if (["set_item", "same_as_last_time", "update_shelf"].includes(news.name)) checkedStock = true;
+      if (news.added) added.push(news.added);
+      if (news.name === "read_order") added = [];
       line(news.text, "tool");
       line("...", "ai").id = "waiting";
       showOrder(news.order);
@@ -950,6 +962,7 @@ function sendWords(words) {
   hasSpoken = true;
   closing = leaving = "";
   checkedStock = false;
+  added = [];
   socket.send(JSON.stringify({ type: "say", text: words, heard: cut, also_said: alsoSaid }));
   if ($("voice").checked) coverDelay();
 }

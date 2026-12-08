@@ -178,7 +178,11 @@ def create_app(
             loop.call_soon_threadsafe(events.put_nowait, {"type": kind, **details})
 
         def on_tool(use: ToolUse) -> None:
-            show("tool", name=use.name, text=describe(use).strip(), order=talk.call.current_order(), notes=talk.call.notes)
+            added = use.name in ("set_item", "same_as_last_time") and use.answer["status"] == "ok" and use.answer["units"] > 0
+            show(
+                "tool", name=use.name, text=describe(use).strip(), order=talk.call.current_order(), notes=talk.call.notes,
+                added={"product": use.answer["product"], "units": use.answer["units"]} if added else None,
+            )
 
         call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
