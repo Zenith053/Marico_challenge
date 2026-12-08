@@ -37,13 +37,23 @@ _PHRASES = {
         "Maaf kijiye, samajh nahi aaya. Product aur kitne piece, bataiye?",
         "माफ़ कीजिए, समझ नहीं आया। Product और कितने piece, बताइए?",
     ),
+    "simpler": (
+        "Sirf product ka naam bataiye ji, jaise Parachute ya Saffola?",
+        "सिर्फ़ product का नाम बताइए जी, जैसे Parachute या Saffola?",
+    ),
+    "offer_person": (
+        "Maaf kijiye, theek se samajh nahi paa raha. Kisi insaan se call karwa doon?",
+        "माफ़ कीजिए, ठीक से समझ नहीं पा रहा। किसी इंसान से call करवा दूँ?",
+    ),
+    "person": ("Theek hai ji, hamari team se koi aapko call karega.", "ठीक है जी, हमारी team से कोई आपको call करेगा।"),
+    "closing": ("Ab main phone rakhta hoon ji. Namaste!", "अब मैं phone रखता हूँ जी। नमस्ते!"),
     "which": ("Kaunsa chahiye ji, {choices}?", "कौन सा चाहिए जी, {choices}?"),
     "or": (" ya ", " या "),
     "how_many": ("{product}, kitne piece bhej doon?", "{product}, कितने piece भेज दूँ?"),
-    "no_order": ("Theek hai ji, abhi koi order nahi. Dhanyavaad, namaste!", "ठीक है जी, अभी कोई order नहीं। धन्यवाद, नमस्ते!"),
+    "no_order": ("Theek hai ji, abhi koi order nahi. Dhanyavaad!", "ठीक है जी, अभी कोई order नहीं। धन्यवाद!"),
     "item": ("{product} ke {units} piece", "{product} के {units} piece"),
     "read": ("Aapka order: {items}. Total {total} rupaye. Confirm kar doon?", "आपका order: {items}। Total {total} रुपये। Confirm कर दूँ?"),
-    "placed": ("Shukriya ji, order confirm ho gaya. Namaste!", "शुक्रिया जी, order confirm हो गया। नमस्ते!"),
+    "placed": ("Shukriya ji, order confirm ho gaya.", "शुक्रिया जी, order confirm हो गया।"),
     "change": ("Kya badalna hai ji?", "क्या बदलना है जी?"),
     "ask_pieces": ("{product} kitne piece chahiye ji? Box ka size mujhe nahi pata.", "{product} कितने piece चाहिए जी? Box का size मुझे नहीं पता।"),
     "out_of_stock": ("{product} abhi stock mein nahi hai.", "{product} अभी stock में नहीं है।"),
@@ -102,6 +112,8 @@ class PracticeAI:
         self._offer = 0  # how many we suggested of it
         self._read = False  # he is answering the read-back
         self._greeted = False
+        self._started = False  # he has answered the greeting
+        self._unclear = 0  # how many times in a row we didn't understand him
         self._number = 0
 
     def answer(self, history: list[dict]) -> Answer:
@@ -122,6 +134,10 @@ class PracticeAI:
             self._greeted = True
             return _say(self._phrase("hello", shop=self._shop.name))
         read, self._read = self._read, False
+        started, self._started = self._started, True
+        unclear_before, self._unclear = self._unclear, 0
+        if unclear_before == 3 and _YES.search(words) and not _NO.search(words):
+            return self._use(("note_outcome", {"kind": "human_request", "details": "The AI couldn't understand him"}))
 
         offered = (self._about, self._offer)
         items, unclear = self._items(words)
@@ -147,7 +163,10 @@ class PracticeAI:
             if self._about and self._offer:
                 return self._use(("set_item", {"sku": self._about.sku, "quantity": self._offer, "unit": "piece"}))
             return self._next()
-        return self._next() if self._about is None else _say(self._phrase("unclear"))
+        if not started:
+            return self._next()
+        self._unclear = min(unclear_before + 1, 3)
+        return _say(self._phrase(("unclear", "simpler", "offer_person")[self._unclear - 1]))
 
     def _items(self, words: str) -> tuple[list[tuple[Product, int, str]], str | None]:
         """What he ordered, or what to ask if it isn't clear."""
@@ -176,7 +195,7 @@ class PracticeAI:
         name, result = results[-1]
         if name == "read_order":
             if result["status"] == "empty":
-                return _say(self._phrase("no_order"))
+                return self._goodbye("no_order")
             self._read = True
             items = ", ".join(
                 self._phrase("item", product=f"{i['product']} {i['pack_size']}", units=i["units"]) for i in result["items"]
@@ -184,10 +203,12 @@ class PracticeAI:
             return _say(self._phrase("read", items=items, total=f"{result['total_inr']:,}"))
         if name == "confirm_order":
             if result["status"] == "ok":
-                return _say(self._phrase("placed"))
+                return self._goodbye("placed")
             if result["status"] == "read_back_first":
                 return self._use(("read_order", {}))
             return _say(self._phrase("change"))
+        if name == "note_outcome":
+            return self._goodbye("person")
 
         said = []
         for _, item in results:
@@ -210,6 +231,10 @@ class PracticeAI:
             return _say(f"{before} {suggestion}".strip())
         self._about, self._offer = None, 0
         return _say(f"{before} {self._phrase('more')}".strip())
+
+    def _goodbye(self, phrase: str) -> Answer:
+        ending = self._use(("end_call", {"closing_line": self._phrase("closing")}))
+        return Answer(self._phrase(phrase), ending.requests, ending.steps)
 
     def _phrase(self, name: str, **details) -> str:
         return _PHRASES[name][self._script].format(**details)

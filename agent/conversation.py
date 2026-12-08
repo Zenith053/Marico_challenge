@@ -31,6 +31,7 @@ class CallEnded(Exception):
 @dataclass
 class Reply:
     text: str = ""
+    closing: str = ""  # said last, just before hanging up; empty if the call goes on
     tools: list[ToolUse] = field(default_factory=list)
 
 
@@ -81,10 +82,10 @@ class Conversation:
             notes += f'(They interrupted you. They may not have heard this: "{missed}")\n'
         if also_said:
             notes += f'(They were quiet, so you also said: "{also_said}")\n'
-        return self._send(words, missed, notes)
+        return self._send(words, missed, also_said, notes)
 
-    def _send(self, words: str, missed: str = "", notes: str = "") -> Reply:
-        self._toolbox.shopkeeper_spoke(words, missed)
+    def _send(self, words: str, missed: str = "", also_said: str = "", notes: str = "") -> Reply:
+        self._toolbox.shopkeeper_spoke(words, missed, also_said)
         self._history.append(gemini.said(notes + words))
         self._reply = Reply()
         return self.try_again()
@@ -104,6 +105,7 @@ class Conversation:
             reply.text = f"{reply.text} {answer.text}".strip()
             if not answer.requests:
                 return reply
+            closing, all_ok = "", True
             for request in answer.requests:
                 result = self._toolbox.run(request.name, request.arguments)
                 use = ToolUse(request.name, request.arguments, result)
@@ -111,5 +113,11 @@ class Conversation:
                 if self._on_tool:
                     self._on_tool(use)
                 self._history.append(gemini.tool_result(request, json.dumps(result, ensure_ascii=False)))
+                all_ok = all_ok and result["status"] == "ok"
+                if request.name == "end_call" and all_ok:
+                    closing = request.arguments["closing_line"].strip()
+            if closing and all_ok:  # the goodbye has been said, so the AI needn't speak again
+                reply.closing = closing
+                return reply
         logs.call_event(self.call.call_id, "ai_stuck", rounds=MOST_ROUNDS)
         raise gemini.AIUnavailable("The AI kept using tools without replying")

@@ -40,11 +40,13 @@ class Phone:
     def hear(self):
         """Wait for the AI to speak, collecting the tools it used on the way."""
         self.tools = []
+        self.closing = ""
         while (news := self.socket.receive_json())["type"] != "ai":
             if news["type"] == "tool":
                 self.tools.append(news)
             else:
                 assert news["type"] == "started", news
+        self.closing = news["closing"]
         return news["text"]
 
     def say(self, text, **details):
@@ -87,8 +89,10 @@ def test_the_order_updates_live_until_it_is_confirmed(page, workbook):
         phone.say("Saffola Honey 6")
         assert phone.tools[-1]["order"]["total_inr"] == 2840
         assert "2,840" in phone.say("bas")
+        assert phone.closing == ""
         phone.say("haan")
         assert phone.tools[-1]["order"]["status"] == "confirmed"
+        assert "phone rakhta hoon" in phone.closing
         ended = phone.hang_up()
     assert ended["order"]["total_inr"] == 2840
     assert row(page, "R003") | {"note": ""} == row(page, "R003") | {"state": "ordered", "note": ""}
@@ -132,6 +136,18 @@ def test_a_read_back_he_talked_over_is_read_again(page):
         assert phone.tools[-1]["order"]["status"] == "taking"
         phone.say("haan bhej do", heard=read.index("Confirm"))
         assert phone.tools[-1]["order"]["status"] == "confirmed"
+
+
+def test_after_three_unclear_answers_a_person_is_offered(page):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        phone.say("haan bolo")
+        replies = [phone.say("sapna furniture") for _ in range(4)]
+        assert "samajh nahi aaya" in replies[0] and "Sirf product ka naam" in replies[1]
+        assert "insaan se call" in replies[2] and replies[3] == replies[2]
+        assert "team se koi" in phone.say("haan") and phone.closing
+        assert [note["kind"] for note in phone.hang_up()["notes"]] == ["human_request"]
 
 
 @pytest.mark.parametrize("heard", ["5", -3, 10**9, None, True, [1]])

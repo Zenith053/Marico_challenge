@@ -153,6 +153,8 @@ let language = "Hindi", shopLanguage = "Hindi", recognition = null, utterances =
 let speaking = null;  // what we are saying right now
 let reply = { text: "", reading: false };  // the AI's last reply; reading means it reads the order back
 let cut = null;  // if he interrupted the reply, how many characters of it he had heard
+let closing = "";  // the AI has said goodbye, and this is the last line before we hang up
+let leaving = "";  // we are saying the last line: "finished" or "silent"
 let alsoSaid = "";  // what the page said by itself since the reply
 let hasSpoken = false;  // he has said something on this call
 
@@ -160,11 +162,14 @@ let hasSpoken = false;  // he has said something on this call
 const SLOW_REPLY = 1500, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so say something
 const QUIET = 6000, STILL_QUIET = 10000;  // he says nothing
 const THINKING = 25000;  // he asked for a moment
+const AFTER_GOODBYE = 3000, AFTER_LAST_LINE = 1500;  // time to say one more thing before we hang up
 const FILLERS = {
   Hindi: { wait: "जी, एक second।", stock: "एक second जी, stock देख रहा हूँ।", longer: "बस हो गया जी, line पर रहिए।",
-    calm: "आराम से देख लीजिए जी, मैं line पर हूँ।", confirm: "तो जी, order confirm कर दूँ?", hello: "Hello जी?" },
+    calm: "आराम से देख लीजिए जी, मैं line पर हूँ।", confirm: "तो जी, order confirm कर दूँ?", hello: "Hello जी?",
+    leave: "लगता है आप busy हैं जी, मैं बाद में call करता हूँ। अभी phone रख रहा हूँ, नमस्ते!", bye: "ठीक है जी, मैं phone रखता हूँ। नमस्ते!" },
   English: { wait: "One second, please.", stock: "One second, I'm checking the stock.", longer: "Almost done, please stay on the line.",
-    calm: "Take your time, I'm on the line.", confirm: "So, shall I confirm the order?", hello: "Hello?" },
+    calm: "Take your time, I'm on the line.", confirm: "So, shall I confirm the order?", hello: "Hello?",
+    leave: "You seem to be busy, so I'll call another time. I'm putting the phone down now. Goodbye!", bye: "All right, I'm putting the phone down now. Goodbye!" },
 };
 let slowTimer = null, quietTimer = null, filler = Promise.resolve(), opening = Promise.resolve();
 let checkedStock = false;  // the AI has used the stock in this turn
@@ -178,6 +183,8 @@ const YES = wordSet("haan han haanji ji yes yeah ok okay theek thik sahi bilkul 
 const NODS = wordSet("hmm hm achha accha acha hai right हम्म हम हूं अच्छा है");
 const GO_AHEAD = wordSet("kar do bhej confirm kardo dijiye kijiye कर दो भेज कंफर्म कन्फर्म दीजिए कीजिए");
 const STOP = wordSet("no nahi nahin ruko rukiye ruk wait stop नहीं नही रुको रुकिए रुक");
+const FAREWELL = wordSet("bye byebye namaste namaskar dhanyavaad dhanyawad shukriya thanks thank you goodbye rakho rakhiye "
+  + "बाय नमस्ते नमस्कार धन्यवाद शुक्रिया थैंक थैंक्स यू रखो रखिए");
 // "Ek minute, dekhta hoon" means he is thinking. It needs one of the first group.
 const MOMENT = wordSet("hmm hm minute minutes second ruko rukiye wait dekhta dekhti dekh sochta sochti sochne check think "
   + "हम्म मिनट मिनिट सेकंड सेकेंड रुको रुकिए रुकना वेट देखता देखती देखने देख सोचता सोचती सोचने सोच चेक");
@@ -357,7 +364,9 @@ function hear(quickEnds = 0) {
   const finish = () => {
     if (mine !== recognition) return;
     stopListening();
-    if (wantsAMoment(heard)) giveHimAMoment(heard);
+    const onlyBye = wordsOf(heard).every(word => FAREWELL.has(word) || YES.has(word) || NODS.has(word));
+    if (onlyBye && (closing || leaving === "finished")) answerBye(heard);
+    else if (wantsAMoment(heard)) giveHimAMoment(heard);
     else sendWords(heard);
   };
   mine.lang = LANGUAGES[language];
@@ -433,34 +442,70 @@ async function talkAloud(text, isReply, quiet = QUIET, nudges = 0) {
   stopListening();
   if (!socket || $("words").value) return;
   if (early && early !== "too early") return sendWords(early);
-  if (!microphone) return setState("");
+  if (!microphone) {
+    setState("");
+    if (closing || leaving) waitForHim(quiet);
+    return;
+  }
   hear();  // a fresh start, so that it doesn't include our own voice
   waitForHim(early ? SLOW_REPLY : quiet, nudges);
 }
 
 // If he says nothing, break the silence: first gently, then by asking the question again.
-function waitForHim(quiet, nudges = 0) {
+function waitForHim(quiet = QUIET, nudges = 0) {
   clearTimeout(quietTimer);
-  const phrases = FILLERS[language];
+  if (leaving) {
+    quietTimer = setTimeout(() => hangUp(leaving), AFTER_LAST_LINE);
+    return;
+  }
+  if (closing) {
+    quietTimer = setTimeout(() => leave(closing, "finished"), AFTER_GOODBYE);
+    return;
+  }
+  const phrases = FILLERS[language] ?? FILLERS.English;
   const question = reply.text.match(/[^.?!।]*\?\s*$/)?.[0].trim();
-  if (!phrases || !question || nudges > 1) return;  // after a goodbye there is nothing to wait for
+  const done = !question && order.status === "confirmed";  // the AI forgot to end the call
   quietTimer = setTimeout(() => {
     if (!recognition || $("words").value) return;
+    if (done) return leave(phrases.bye, "finished");
+    if (nudges > 1) return leave(phrases.leave, "silent");
     // A "haan" to these must never be mistaken for a yes to the order, so then we ask about the order.
-    const gentle = !nudges && hasSpoken && !reply.reading;
-    const text = gentle ? phrases.calm : reply.reading ? phrases.confirm : `${phrases.hello} ${question}`;
+    const gentle = !nudges && hasSpoken && !reply.reading && question;
+    const text = gentle ? phrases.calm : reply.reading ? phrases.confirm : `${phrases.hello} ${question ?? ""}`.trim();
     stopListening();
     sayBetween(text);
     talkAloud(text, false, STILL_QUIET, gentle ? 1 : 2);
-  }, quiet);
+  }, question ? quiet : Math.max(quiet, STILL_QUIET));
+}
+
+// Always say that we are putting the phone down, then hang up unless he speaks.
+function leave(text, why) {
+  stopListening();
+  sayBetween(text);
+  closing = "";
+  leaving = why;
+  if ($("voice").checked) talkAloud(text, false);
+  else waitForHim();
+}
+
+function answerBye(words) {  // "ok, namaste" doesn't need a reply from the AI
+  $("words").value = "";
+  line(words, "you");
+  if (closing) leave(closing, "finished");
+  else hangUp(leaving);
+}
+
+function hangUp(why) {
+  stopVoice();
+  socket?.send(JSON.stringify({ type: "hang_up", why }));
 }
 
 function giveHimAMoment(words) {
   $("words").value = "";
   line(words, "you");
   hasSpoken = true;
-  const phrases = FILLERS[language];
-  if (!phrases) return hear();
+  closing = leaving = "";
+  const phrases = FILLERS[language] ?? FILLERS.English;
   sayBetween(phrases.calm);
   talkAloud(phrases.calm, false, THINKING, 1);
 }
@@ -490,10 +535,7 @@ async function sayReply(news) {
   await opening;
   await filler;  // don't cut ourselves off
   if (mine !== turn) return;
-  language = languageOf(news.text);
-  reply = { text: news.text, reading: news.reading };
-  cut = null;
-  alsoSaid = "";
+  language = languageOf(news.text || news.closing);
   talkAloud(news.text, true);
 }
 
@@ -608,7 +650,7 @@ function call(shopId) {
   if ($("voice").checked) opening = openMicrophone(mine);
   reply = { text: "", reading: false };
   cut = null;
-  alsoSaid = "";
+  alsoSaid = closing = leaving = "";
   hasSpoken = false;
   microphone = true;
   let finished = false;
@@ -628,9 +670,15 @@ function call(shopId) {
       showOrder(news.order);
       showNotes(news.notes);
     } else if (news.type === "ai") {
-      line(news.text, "ai");
+      reply = { text: news.text, reading: news.reading };
+      closing = news.closing;
+      cut = null;
+      alsoSaid = "";
+      if (news.text) line(news.text, "ai");
+      else $("waiting")?.remove();
       listen();
       if ($("voice").checked) sayReply(news);
+      else if (closing) waitForHim();
     } else if (news.type === "problem") {
       clearTimeout(slowTimer);
       setState("");
@@ -683,6 +731,7 @@ function sendWords(words) {
   line(words, "you");
   wait();
   hasSpoken = true;
+  closing = leaving = "";
   checkedStock = false;
   socket.send(JSON.stringify({ type: "say", text: words, heard: cut, also_said: alsoSaid }));
   if ($("voice").checked) coverDelay();
@@ -697,10 +746,7 @@ $("words").oninput = () => {  // he is typing this one instead
   clearTimeout(quietTimer);
   if ($("voice").checked) setState("Typing");
 };
-$("hangUp").onclick = () => {
-  stopVoice();
-  socket?.send(JSON.stringify({ type: "hang_up" }));
-};
+$("hangUp").onclick = () => hangUp("hung_up");
 $("voice").onchange = () => localStorage.setItem("voice", $("voice").checked);
 if (Recognition) {
   $("voice").checked = localStorage.getItem("voice") === "true";

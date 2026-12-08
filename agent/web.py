@@ -128,7 +128,7 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
             try:
                 reply = step()
                 reading = any(use.name == "read_order" and use.answer["status"] == "ok" for use in reply.tools)
-                return {"type": "ai", "text": reply.text, "reading": reading}
+                return {"type": "ai", "text": reply.text, "reading": reading, "closing": reply.closing}
             except CallEnded:
                 return None
             except AIUnavailable as error:
@@ -164,6 +164,8 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
                 elif message.get("type") == "try_again":
                     turn = asyncio.create_task(take_turn(talk.try_again))
             talk.hang_up()
+            why = message.get("why")
+            logs.call_event(call_id, "call_ended", why=why if why in ("finished", "silent") else "hung_up")
             sender.cancel()
             await socket.send_json({"type": "ended", "order": talk.call.confirmed_order, "notes": talk.call.notes})
             await socket.close()

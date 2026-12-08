@@ -37,10 +37,12 @@ def chat(talk: Conversation, ask=input, show=print) -> None:
     show(f"Calling {shop.name}, {shop.city}. Language: {shop.language}.")
     show(f"Type as the shopkeeper. {HANG_UP} hangs up. Lines in [ ] are the tools the AI used.\n")
     try:
-        _show_reply(_get(talk.start, talk, ask, show), show)
-        while (words := ask("You: ").strip()) != HANG_UP:
+        reply = _get(talk.start, talk, ask, show)
+        _show_reply(reply, show)
+        while not reply.closing and (words := ask("You: ").strip()) != HANG_UP:
             if words:
-                _show_reply(_get(lambda: talk.say(words), talk, ask, show), show)
+                reply = _get(lambda: talk.say(words), talk, ask, show)
+                _show_reply(reply, show)
     except (EOFError, KeyboardInterrupt):
         show("")
     _show_result(talk, show)
@@ -62,7 +64,7 @@ def _get(first_try, talk: Conversation, ask, show) -> Reply:
 def _show_reply(reply: Reply, show) -> None:
     for use in reply.tools:
         show(describe(use))
-    show(f"AI:  {reply.text}\n")
+    show(f"AI:  {f'{reply.text} {reply.closing}'.strip()}\n")
 
 
 def _show_result(talk: Conversation, show) -> None:

@@ -117,6 +117,18 @@ DECLARATIONS = [
         sku=_SKU,
         result={"type": "string", "enum": list(TRIAL_RESULTS)},
     ),
+    _tool(
+        "end_call",
+        "Hang up. Use it in the same reply as your thanks, once there is nothing more to talk about. After a "
+        "short pause the phone system says closing_line and hangs up, unless they speak again. "
+        "order_open: they asked for something that isn't placed, so read it back and ask, or if they don't "
+        "want it, use note_outcome first.",
+        closing_line={
+            "type": "string",
+            "description": "One short, polite sentence in the language of the call, saying that you are "
+            "putting the phone down now, such as 'Theek hai ji, main phone rakhta hoon. Namaste!'",
+        },
+    ),
 ]
 
 _PARAMETERS = {tool["name"]: tool["parameters"] for tool in DECLARATIONS}
@@ -132,12 +144,14 @@ class Toolbox:
         self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
         self._unusual: list[dict] = []  # quantities to check with him before adding them
 
-    def shopkeeper_spoke(self, words: str, missed: str = "") -> None:
+    def shopkeeper_spoke(self, words: str, missed: str = "", also_said: str = "") -> None:
         """Start a new turn. Anything that needed an answer can now go ahead.
 
-        `missed` is the part of our last reply that he may not have heard.
+        `missed` is the part of our last reply that he may not have heard. `also_said` is what we
+        said after it. If that wasn't a question, his yes may be to that and not to the order.
         """
-        if self._read_this_turn and missed and not _only_the_question(missed):
+        unheard = missed and not _only_the_question(missed)
+        if self._read_this_turn and (unheard or (also_said and not also_said.endswith("?"))):
             self._read_again = True
         self._words = words
         self._read_this_turn = False

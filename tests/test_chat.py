@@ -85,6 +85,11 @@ def test_a_callback_shows_the_note_and_no_order(data):
     assert '"callback_time": "17:00"' in screen
 
 
+def test_the_chat_ends_when_the_ai_hangs_up(data):
+    screen = run(data, [speaks("Namaste ji"), uses("end_call", closing_line="Phone rakhta hoon ji.")], ["nahi chahiye"])
+    assert "AI:  Phone rakhta hoon ji." in screen and "Call ended" in screen
+
+
 def test_he_can_try_again_when_the_ai_is_unavailable(data):
     screen = run(data, [AIUnavailable("Gemini didn't answer"), speaks("Namaste ji")], ["", "/end"])
     assert "Gemini didn't answer." in screen and "AI:  Namaste ji" in screen

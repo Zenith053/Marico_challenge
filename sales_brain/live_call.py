@@ -23,6 +23,8 @@ OUTCOMES = (
     "callback", "complaint", "human_request", "do_not_call", "wrong_number", "not_interested",
     "request", "market_news",
 )
+# With one of these noted, a call can end while an order is still open.
+CLOSING_OUTCOMES = {"callback", "human_request", "do_not_call", "wrong_number", "not_interested"}
 TRIAL_RESULTS = ("selling", "not_selling", "too_early")
 
 
@@ -188,6 +190,19 @@ class LiveCall:
         if note not in self.notes:
             self.notes.append(note)
         return self._done("note_outcome", {"status": "ok", "kind": kind}, **asked)
+
+    def end_call(self, closing_line: str) -> dict:
+        """End the call after a goodbye. `closing_line` is said last, just before hanging up.
+
+        ok: the call ends unless he says something more. order_open: he asked for something but
+        hasn't said yes or no to the order. needs_closing_line: the line is empty.
+        """
+        noted = {note["kind"] for note in self.notes}
+        if self.current_order()["status"] in ("taking", "changed") and not noted & CLOSING_OUTCOMES:
+            status = "order_open"
+        else:
+            status = "ok" if closing_line.strip() else "needs_closing_line"
+        return self._done("end_call", {"status": status})
 
     def current_order(self) -> dict:
         """The order as it is now, to show on a screen. Unlike read_order, this changes nothing.

@@ -30,6 +30,7 @@ def tools(call):
 
 ADD_10 = {"sku": "P001", "quantity": 10, "unit": "piece"}
 YES = {"their_answer": "clear_yes"}
+BYE = {"closing_line": "Main phone rakhta hoon ji. Namaste!"}
 
 
 # Tools
@@ -39,7 +40,7 @@ def test_every_declared_tool_exists_and_runs(call):
         "set_item": ADD_10, "same_as_last_time": {"sku": "P001"}, "read_order": {}, "confirm_order": YES,
         "update_shelf": {"sku": "P001", "units_left": 2},
         "note_outcome": {"kind": "complaint", "details": "Came short"},
-        "note_trial": {"sku": "P001", "result": "selling"},
+        "note_trial": {"sku": "P001", "result": "selling"}, "end_call": BYE,
     }
     assert {tool["name"] for tool in DECLARATIONS} == set(examples)
     for name, arguments in examples.items():
@@ -97,6 +98,29 @@ def test_a_yes_to_half_a_read_back_does_not_count(tools, call, missed, status):
         tools.shopkeeper_spoke("haan")
         assert tools.run("confirm_order", YES)["status"] == "ok"
     assert call.confirmed_order["total_inr"] == 1760
+
+
+@pytest.mark.parametrize("also_said, status", [
+    ("Lagta hai aap busy hain, main phone rakh raha hoon.", "read_back_first"),  # his haan may be to this
+    ("Toh ji, order confirm kar doon?", "ok"),
+])
+def test_a_yes_to_something_else_does_not_place_the_order(tools, also_said, status):
+    tools.run("set_item", ADD_10)
+    tools.run("read_order", {})
+    tools.shopkeeper_spoke("haan", also_said=also_said)
+    assert tools.run("confirm_order", YES)["status"] == status
+
+
+def test_the_call_cannot_end_while_an_order_is_open(tools):
+    assert tools.run("end_call", BYE)["status"] == "ok"
+    assert tools.run("end_call", {"closing_line": " "})["status"] == "needs_closing_line"
+    assert tools.run("end_call", {})["status"] == "bad_request"
+    tools.run("set_item", ADD_10)
+    assert tools.run("end_call", BYE)["status"] == "order_open"
+    tools.run("note_outcome", {"kind": "market_news", "details": "Dabur has an offer"})
+    assert tools.run("end_call", BYE)["status"] == "order_open"
+    tools.run("note_outcome", {"kind": "not_interested", "details": "Changed his mind"})
+    assert tools.run("end_call", BYE)["status"] == "ok"
 
 
 def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
@@ -171,6 +195,20 @@ def test_an_order_from_greeting_to_confirmation(data):
     result = ai.seen[2][-1]
     assert result["type"] == "function_result" and result["call_id"] == "id-set_item"
     assert json.loads(result["result"][0]["text"])["status"] == "ok"
+
+
+def test_every_ending_has_a_closing_line(data):
+    ai = ScriptedAI(
+        speaks("Namaste ji"),
+        uses("end_call", BYE, "Shukriya ji."),  # no more requests to the AI after this
+        uses("set_item", ADD_10), uses("end_call", BYE, "Shukriya ji."), speaks("Confirm kar doon?"),
+    )
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    assert talk.start().closing == ""
+    reply = talk.say("kuch nahi chahiye")
+    assert (reply.text, reply.closing) == ("Shukriya ji.", BYE["closing_line"])
+    reply = talk.say("ruko, Parachute 10 bhej do")  # he can still carry on
+    assert reply.closing == "" and reply.tools[-1].answer["status"] == "order_open"
 
 
 def test_the_ai_is_told_what_he_may_not_have_heard(data):
