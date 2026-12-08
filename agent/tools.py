@@ -1,0 +1,173 @@
+"""The tools the AI can use on a call, and the code that runs them.
+
+`DECLARATIONS` is what the AI reads. The work is done by `sales_brain.live_call`.
+"""
+
+import re
+
+from sales_brain import logs
+from sales_brain.live_call import OUTCOMES, LiveCall
+
+_SKU = {"type": "string", "description": "The product's code from the product list, such as P001"}
+
+# If his answer to the read-back has any of these, we don't place the order, whatever the AI
+# thinks. At worst, "nahi nahi, kar do" makes us ask once more.
+_NO = re.compile(
+    r"\b(no|nope|not|don'?t|cancel|wait|stop|nah?i+n?|nako|mat|ruko|rukiye|rehne|chhodo|chodo)\b"
+    r"|नहीं|नही|मत|रुको|रुकिए|रहने|कैंसल",
+    re.IGNORECASE,
+)
+
+
+def _tool(name: str, description: str, **properties) -> dict:
+    optional = {"callback_time"}
+    return {
+        "type": "function",
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": properties,
+            "required": [key for key in properties if key not in optional],
+        },
+    }
+
+
+DECLARATIONS = [
+    _tool(
+        "set_item",
+        "Add a product to the order or change its quantity. Use it each time the shopkeeper gives or "
+        "changes a quantity, or agrees to yours. The order changes only if the status is ok. "
+        "ask_pieces: ask how many pieces they want. out_of_stock: say so and offer the alternative once, "
+        "if there is one. not_enough_stock: say how many are available and ask if that works. "
+        "below_minimum: say the minimum. check_quantity: this is far more than usual, so repeat the number "
+        "and ask if it is right; if they say yes, send the same request again. "
+        "not_in_order: it wasn't in the order, so there is nothing to remove.",
+        sku=_SKU,
+        quantity={
+            "type": "number",
+            "description": "The new total for this product, not the change. 0 removes it.",
+        },
+        unit={
+            "type": "string",
+            "description": "The unit the shopkeeper used, in English and singular: piece, dozen, litre, ml, "
+            "kg, gram, box, carton or case. Use piece if they said only a number. Never convert it yourself.",
+        },
+    ),
+    _tool(
+        "same_as_last_time",
+        "Order the quantity of one product that the shop took last time. Use it only if they ask for the "
+        "same as last time. Say the units aloud so they can correct them. never_bought: ask how many they "
+        "want. Other statuses are the same as for set_item.",
+        sku=_SKU,
+    ),
+    _tool(
+        "update_shelf",
+        "Use this when the shopkeeper says how many pieces of a product are left in the shop. It is not for "
+        "orders. low: suggest suggest_units. he_decides: ask how many they want, and say if_he_asks_units "
+        "only if they ask you. enough: don't push it. out_of_stock: the distributor has none. "
+        "ask_pieces: ask how many pieces are left. never_bought: we have no suggestion.",
+        sku=_SKU,
+        units_left={"type": "integer", "description": "Pieces left. 0 if it has run out."},
+    ),
+    _tool(
+        "read_order",
+        "Get the full order and total to read back. Use it when the shopkeeper has finished ordering, and "
+        "again after any change. Say every item, size, quantity and the total, then ask for a clear yes.",
+    ),
+    _tool(
+        "confirm_order",
+        "Place the order. Use it only after the shopkeeper has heard the full read-back and clearly said "
+        "yes to it. Never use it after a no, a correction or a question. ok: it is placed, so thank them, "
+        "and don't talk about delivery. not_a_yes: it is NOT placed, so ask what to change or whether to "
+        "leave the order. read_back_first: use read_order and ask again. wait_for_yes: they haven't "
+        "answered the read-back yet, so say it and wait. stock_changed: say how many are available now. "
+        "cancelled: the earlier order is cancelled. empty: nothing is ordered.",
+        their_answer={
+            "type": "string",
+            "enum": ["clear_yes", "no", "unclear"],
+            "description": "What their last words mean, as an answer to 'shall I place this order?'",
+        },
+    ),
+    _tool(
+        "note_outcome",
+        "Record something for Marico's team. callback: they want a call later. complaint: a problem, such "
+        "as a wrong delivery. human_request: they want to speak to a person. do_not_call: they don't want "
+        "any more calls. wrong_number: this isn't the shop. not_interested: they don't want to order. "
+        "request: something you can't give, such as a discount. market_news: useful news, such as a "
+        "competitor's offer. ok: you can say it is noted. ask_time: ask what time suits them.",
+        kind={"type": "string", "enum": list(OUTCOMES)},
+        details={"type": "string", "description": "What they said, in one short English sentence"},
+        callback_time={
+            "type": "string",
+            "description": "When to call back, in English, such as 'today after 5 PM'. Needed for a "
+            "callback. Use 'any time' if they have no preference. Never make up a time.",
+        },
+    ),
+]
+
+_PARAMETERS = {tool["name"]: tool["parameters"] for tool in DECLARATIONS}
+
+
+class Toolbox:
+    """Runs the AI's tool requests on one call. A bad request gets a status, never an error."""
+
+    def __init__(self, call: LiveCall):
+        self._call = call
+        self._words = ""  # what he said last
+        self._read_this_turn = False
+        self._unusual: list[dict] = []  # quantities to check with him before adding them
+
+    def shopkeeper_spoke(self, words: str) -> None:
+        """Start a new turn. Anything that needed an answer can now go ahead."""
+        self._words = words
+        self._read_this_turn = False
+        self._unusual.clear()
+
+    def run(self, name: str, arguments: dict | None) -> dict:
+        arguments = arguments or {}
+        problem = _check(name, arguments)
+        if problem:
+            logs.call_event(self._call.call_id, "bad_tool_request", tool=name, problem=problem)
+            return {"status": "bad_request", "problem": problem}
+
+        # The AI could ask and then answer for the shopkeeper in the same turn. Don't let it.
+        too_early = None
+        if name == "confirm_order":
+            if self._read_this_turn:
+                too_early = "wait_for_yes"
+            elif arguments["their_answer"] != "clear_yes" or _NO.search(self._words):
+                too_early = "not_a_yes"
+            arguments = {}  # their_answer was only for this check
+        elif name == "set_item" and arguments in self._unusual:
+            too_early = "check_quantity"
+        if too_early:
+            logs.call_event(self._call.call_id, "tool_blocked", tool=name, status=too_early)
+            return {"status": too_early}
+        try:
+            answer = getattr(self._call, name)(**arguments)
+        except Exception:
+            logs.call_problem(self._call.call_id, "tool_failed", tool=name)
+            return {"status": "failed", "problem": "Nothing was changed. Say you couldn't do it."}
+        if name == "read_order":
+            self._read_this_turn = True
+        if answer["status"] == "check_quantity":
+            self._unusual.append(arguments)
+        return answer
+
+
+def _check(name: str, arguments: dict) -> str | None:
+    """What is wrong with the AI's request, or None if it is fine."""
+    if name not in _PARAMETERS:
+        return f"There is no tool called {name}"
+    known, needed = _PARAMETERS[name]["properties"], _PARAMETERS[name]["required"]
+    missing = [key for key in needed if key not in arguments]
+    if missing:
+        return f"Missing: {', '.join(missing)}"
+    unknown = [key for key in arguments if key not in known]
+    if unknown:
+        return f"Not used by this tool: {', '.join(unknown)}"
+    not_text = [key for key, value in arguments.items() if known[key]["type"] == "string" and not isinstance(value, str)]
+    if not_text:
+        return f"Must be text: {', '.join(not_text)}"
+    return None

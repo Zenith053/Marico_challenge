@@ -1,0 +1,66 @@
+"""One call: passes the shopkeeper's words to the AI, runs its tools, and returns what it says."""
+
+import json
+from dataclasses import dataclass, field
+from datetime import date
+
+from agent import gemini, instructions
+from agent.tools import DECLARATIONS, Toolbox
+from sales_brain import logs, settings
+from sales_brain.data import Data
+from sales_brain.live_call import LiveCall
+
+PICKED_UP = "(The shopkeeper has picked up the phone. Start the call.)"
+MOST_ROUNDS = 8  # of tool requests before the AI must speak; more means it is stuck
+
+
+@dataclass(frozen=True)
+class ToolUse:
+    name: str
+    arguments: dict
+    answer: dict
+
+
+@dataclass
+class Reply:
+    text: str = ""
+    tools: list[ToolUse] = field(default_factory=list)
+
+
+class Conversation:
+    def __init__(self, data: Data, retailer_id: str, call_id: str, today: date = settings.TODAY, ai=None):
+        self.call = LiveCall(data, retailer_id, call_id, today)
+        self._ai = ai or gemini.Gemini(instructions.for_shop(data, retailer_id, today), DECLARATIONS)
+        self._toolbox = Toolbox(self.call)
+        self._history: list[dict] = []
+        self._reply = Reply()
+
+    def start(self) -> Reply:
+        """The AI's greeting."""
+        return self.say(PICKED_UP)
+
+    def say(self, words: str) -> Reply:
+        """The AI's reply to the shopkeeper.
+
+        If this raises AIUnavailable, nothing is lost: use `try_again`, or `say` something else.
+        """
+        self._toolbox.shopkeeper_spoke(words)
+        self._history.append(gemini.said(words))
+        self._reply = Reply()
+        return self.try_again()
+
+    def try_again(self) -> Reply:
+        """Ask for the reply again after AIUnavailable. Tools that already ran don't run again."""
+        reply = self._reply
+        for _ in range(MOST_ROUNDS):
+            answer = self._ai.answer(self._history)
+            self._history += answer.steps
+            reply.text = f"{reply.text} {answer.text}".strip()
+            if not answer.requests:
+                return reply
+            for request in answer.requests:
+                result = self._toolbox.run(request.name, request.arguments)
+                reply.tools.append(ToolUse(request.name, request.arguments, result))
+                self._history.append(gemini.tool_result(request, json.dumps(result, ensure_ascii=False)))
+        logs.call_event(self.call.call_id, "ai_stuck", rounds=MOST_ROUNDS)
+        raise gemini.AIUnavailable("The AI kept using tools without replying")

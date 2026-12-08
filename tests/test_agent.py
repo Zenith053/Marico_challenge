@@ -1,0 +1,260 @@
+"""The AI is replaced by a script here, so these tests are free and always give the same result."""
+
+import json
+from types import SimpleNamespace as Fake
+
+import pytest
+
+from agent import gemini
+from agent.conversation import MOST_ROUNDS, Conversation
+from agent.gemini import AIUnavailable, Answer, Gemini, ToolRequest
+from agent.tools import DECLARATIONS, Toolbox
+from sales_brain.data import load
+from sales_brain.live_call import LiveCall
+
+
+@pytest.fixture(scope="module")
+def data():
+    return load()
+
+
+@pytest.fixture
+def call(data):
+    return LiveCall(data, "R003", "test-call")
+
+
+@pytest.fixture
+def tools(call):
+    return Toolbox(call)
+
+
+ADD_10 = {"sku": "P001", "quantity": 10, "unit": "piece"}
+YES = {"their_answer": "clear_yes"}
+
+
+# Tools
+
+def test_every_declared_tool_exists_and_runs(call):
+    examples = {
+        "set_item": ADD_10, "same_as_last_time": {"sku": "P001"}, "read_order": {}, "confirm_order": YES,
+        "update_shelf": {"sku": "P001", "units_left": 2},
+        "note_outcome": {"kind": "complaint", "details": "Came short"},
+    }
+    assert {tool["name"] for tool in DECLARATIONS} == set(examples)
+    for name, arguments in examples.items():
+        answer = Toolbox(call).run(name, arguments)
+        assert answer["status"] not in ("bad_request", "failed"), name
+        json.dumps(answer)
+
+
+def test_the_ai_cannot_confirm_before_he_answers_the_read_back(tools, call):
+    tools.run("set_item", ADD_10)
+    tools.run("read_order", {})
+    assert tools.run("confirm_order", YES)["status"] == "wait_for_yes"
+    assert call.confirmed_order is None
+    tools.shopkeeper_spoke("haan")
+    assert tools.run("confirm_order", YES)["status"] == "ok"
+    assert call.confirmed_order["total_inr"] == 1760
+
+
+@pytest.mark.parametrize("words, answer, status", [
+    ("no thanks", "clear_yes", "not_a_yes"),  # Gemini really did this
+    ("nahi rehne do", "clear_yes", "not_a_yes"),
+    ("नहीं", "clear_yes", "not_a_yes"),
+    ("ruko zara", "clear_yes", "not_a_yes"),
+    ("vaddu", "no", "not_a_yes"),
+    ("hmm", "unclear", "not_a_yes"),
+    ("haan theek hai confirm", "clear_yes", "ok"),
+    ("haan kar do na", "clear_yes", "ok"),
+    ("yes, now place it", "clear_yes", "ok"),
+    ("haan ji kar dijiye, naya maal bhejna", "clear_yes", "ok"),
+])
+def test_only_a_yes_places_the_order(tools, call, words, answer, status):
+    tools.run("set_item", ADD_10)
+    tools.run("read_order", {})
+    tools.shopkeeper_spoke(words)
+    assert tools.run("confirm_order", {"their_answer": answer})["status"] == status
+    assert (call.confirmed_order is not None) == (status == "ok")
+
+
+def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
+    many = ADD_10 | {"quantity": 100}
+    assert tools.run("set_item", many)["status"] == "check_quantity"
+    assert tools.run("set_item", many)["status"] == "check_quantity"
+    assert tools.run("read_order", {})["status"] == "empty"
+    tools.shopkeeper_spoke("haan")
+    assert tools.run("set_item", many)["status"] == "ok"
+
+
+def test_he_can_correct_an_unusual_quantity_in_the_same_breath(tools):
+    tools.run("set_item", ADD_10 | {"quantity": 100})
+    assert tools.run("set_item", ADD_10)["status"] == "ok"
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("delete_everything", {}),
+    ("_set_item", ADD_10),
+    ("set_item", {"sku": "P001"}),
+    ("set_item", None),
+    ("set_item", ADD_10 | {"discount": 10}),
+    ("set_item", ADD_10 | {"sku": ["P001"]}),
+])
+def test_bad_requests_change_nothing(tools, name, arguments):
+    assert tools.run(name, arguments)["status"] == "bad_request"
+    assert tools.run("read_order", {})["status"] == "empty"
+
+
+def test_a_broken_tool_does_not_end_the_call(tools, call, monkeypatch):
+    monkeypatch.setattr(call, "read_order", lambda: 1 / 0)
+    assert tools.run("read_order", {})["status"] == "failed"
+
+
+# Conversation
+
+class ScriptedAI:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.seen = []
+
+    def answer(self, history):
+        self.seen.append(list(history))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def speaks(text):
+    return Answer(text, [], [{"type": "model_output", "text": text}])
+
+
+def uses(name, arguments=None, text=""):
+    return Answer(text, [ToolRequest(f"id-{name}", name, arguments or {})], [{"type": "function_call", "name": name}])
+
+
+def test_an_order_from_greeting_to_confirmation(data):
+    ai = ScriptedAI(
+        speaks("Namaste ji"),
+        uses("set_item", ADD_10), uses("read_order"), speaks("10 Parachute, 1760. Confirm?"),
+        uses("confirm_order", YES), speaks("Dhanyavaad"),
+    )
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    assert talk.start().text == "Namaste ji"
+    reply = talk.say("Parachute 500 ml 10 bhej do, bas")
+    assert [t.name for t in reply.tools] == ["set_item", "read_order"]
+    assert reply.tools[1].answer["total_inr"] == 1760
+    assert talk.call.confirmed_order is None
+    assert talk.say("haan").text == "Dhanyavaad"
+    assert talk.call.confirmed_order["items"][0]["units"] == 10
+    result = ai.seen[2][-1]
+    assert result["type"] == "function_result" and result["call_id"] == "id-set_item"
+    assert json.loads(result["result"][0]["text"])["status"] == "ok"
+
+
+def test_a_retry_keeps_what_was_done_and_does_not_repeat_it(data):
+    ai = ScriptedAI(uses("set_item", ADD_10), AIUnavailable("busy"), speaks("Likh diya"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    with pytest.raises(AIUnavailable):
+        talk.say("Parachute 10")
+    reply = talk.try_again()
+    assert reply.text == "Likh diya"
+    assert [t.name for t in reply.tools] == ["set_item"]
+
+
+def test_an_ai_that_never_speaks_is_stopped(data):
+    ai = ScriptedAI(*[uses("read_order")] * (MOST_ROUNDS + 1))
+    with pytest.raises(AIUnavailable, match="without replying"):
+        Conversation(data, "R003", "test-call", ai=ai).start()
+
+
+# Gemini
+
+class Step(Fake):
+    def model_dump(self, exclude_none):
+        return dict(vars(self))
+
+
+class Failure(Exception):
+    def __init__(self, status_code=None, message=""):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def result(*steps, status="completed"):
+    return Fake(status=status, steps=list(steps) or None, errors=None)
+
+
+HELLO = Step(type="model_output", content=[Fake(type="text", text="Namaste \n")])
+THOUGHT = Step(type="thought", signature="abc")
+ASK = Step(type="function_call", id="1", name="read_order", arguments={})
+
+
+def connect(*results):
+    """Gemini with scripted results, plus the requests it got and the waits it made."""
+    results, requests, waits = list(results), [], []
+
+    def create(**request):
+        requests.append(request)
+        answer = results.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client = Fake(interactions=Fake(create=create))
+    return Gemini("rules", DECLARATIONS, client=client, sleep=waits.append), requests, waits
+
+
+def test_gemini_returns_words_and_keeps_every_step():
+    ai, requests, _ = connect(result(THOUGHT, HELLO))
+    answer = ai.answer([gemini.said("hi")])
+    assert (answer.text, answer.requests) == ("Namaste", [])
+    assert [s["type"] for s in answer.steps] == ["thought", "model_output"]
+    assert requests[0]["store"] is False and requests[0]["system_instruction"] == "rules"
+
+
+def test_gemini_returns_tool_requests():
+    ai, _, _ = connect(result(ASK, status="requires_action"))
+    assert ai.answer([]).requests == [ToolRequest("1", "read_order", {})]
+
+
+@pytest.mark.parametrize("problem", [Failure(503), Failure(429), Failure(), result(status="failed"), result(THOUGHT)])
+def test_gemini_tries_again_after_a_temporary_problem(problem):
+    ai, _, waits = connect(problem, result(HELLO))
+    assert ai.answer([]).text == "Namaste"
+    assert waits == [1]
+
+
+def test_gemini_gives_up_after_the_last_try():
+    ai, requests, _ = connect(*[Failure(503)] * 10)
+    with pytest.raises(AIUnavailable, match="503"):
+        ai.answer([])
+    assert len(requests) == len(gemini.WAITS_SECONDS) + 1
+
+
+def test_gemini_does_not_repeat_a_refused_request():
+    ai, requests, _ = connect(Failure(400), result(HELLO))
+    with pytest.raises(AIUnavailable):
+        ai.answer([])
+    assert len(requests) == 1
+
+
+def test_gemini_waits_as_long_as_it_is_told():
+    ai, _, waits = connect(Failure(429, "limit: 15 requests per minute. Please retry in 17s"), result(HELLO))
+    assert ai.answer([]).text == "Namaste"
+    assert waits == [18]
+
+
+def test_gemini_does_not_wait_when_the_daily_limit_is_used_up():
+    ai, requests, waits = connect(Failure(429, "Rate limit exceeded (limit: 20 requests per day on Free Tier)"))
+    with pytest.raises(AIUnavailable, match="free limit"):
+        ai.answer([])
+    assert len(requests) == 1 and waits == []
+
+
+def test_the_key_comes_from_the_env_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(gemini.settings, "PROJECT_DIR", tmp_path)
+    with pytest.raises(AIUnavailable, match="no Gemini key"):
+        gemini.read_key()
+    (tmp_path / ".env").write_text('OTHER=1\nGEMINI_API_KEY="abc"\n')
+    assert gemini.read_key() == "abc"
