@@ -200,23 +200,29 @@ def plan(
     return result
 
 
-def _first_orders(data: Data, shop: Retailer, shares: dict[str, int]) -> dict[str, int]:
-    """How many to take of each product he has never bought: what shops of his size sell between
-    two of his orders, up to his fair share and half of his typical order. His fair share
-    alone would be far too much, because it only says what other shops don't need."""
-    his = {p.sku for p in data.purchases[shop.id]}
+def similar_shops_sell(data: Data, shop: Retailer) -> dict[str, float]:
+    """What other shops of his size usually sell in a month, for each product. A trained model could
+    replace this: experiments/first_order.py compares them."""
     sales: dict[str, list[int]] = {}
     for other in data.retailers.values():
         if other.segment == shop.segment and other.id != shop.id:
             for purchase in data.purchases[other.id]:
                 sales.setdefault(purchase.sku, []).append(purchase.monthly_average)
-    units = {}
+    return {sku: median(months) for sku, months in sales.items()}
+
+
+def _first_orders(data: Data, shop: Retailer, shares: dict[str, int]) -> dict[str, int]:
+    """How many to take of each product he has never bought: what shops of his size sell between
+    two of his orders, up to his fair share and half of his typical order. His fair share
+    alone would be far too much, because it only says what other shops don't need."""
+    his = {p.sku for p in data.purchases[shop.id]}
+    sales, units = similar_shops_sell(data, shop), {}
     for sku, share in shares.items():
         if sku in his:
             continue
         product, sells = data.products[sku], settings.TRIAL_UNITS
         if sku in sales:
-            sells = math.floor(median(sales[sku]) * shop.order_every_days / DAYS_IN_MONTH + 0.5)
+            sells = math.floor(sales[sku] * shop.order_every_days / DAYS_IN_MONTH + 0.5)
         affordable = math.floor(shop.typical_order_inr * settings.FIRST_ORDER_VALUE / product.price_inr)
         units[sku] = min(max(min(sells, affordable), product.min_order_units), share)
     return units
