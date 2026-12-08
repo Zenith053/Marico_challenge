@@ -164,6 +164,23 @@ def test_other_websites_cannot_start_a_call(page, headers):
             socket.receive_json()
 
 
+def test_a_quick_answer_is_not_lost(page, monkeypatch):
+    to_thread = web.asyncio.to_thread
+
+    async def finish_late(*arguments):
+        result = await to_thread(*arguments)
+        await web.asyncio.sleep(0.1)
+        return result
+
+    monkeypatch.setattr(web.asyncio, "to_thread", finish_late)
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert phone.say("haan bolo")
+        phone.say("Parachute 500 ml 10")
+        assert phone.tools[-1]["order"]["total_inr"] == 1760
+
+
 def test_a_failed_reply_can_be_tried_again(page, monkeypatch):
     answer, failed = web.PracticeAI.answer, []
 

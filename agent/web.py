@@ -123,16 +123,23 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
             await socket.close()
             return
 
-        def take_turn(step) -> None:
+        def reply_to(step) -> dict | None:
             try:
-                show("ai", text=step().text)
+                return {"type": "ai", "text": step().text}
             except CallEnded:
-                pass
+                return None
             except AIUnavailable as error:
-                show("problem", text=str(error))
+                return {"type": "problem", "text": str(error)}
             except Exception:
                 logs.call_problem(call_id, "turn_failed")
-                show("problem", text="Something went wrong")
+                return {"type": "problem", "text": "Something went wrong"}
+
+        async def take_turn(step) -> None:
+            reply = await asyncio.to_thread(reply_to, step)
+            # Nothing may be awaited after this: the turn must be over before he sees the reply,
+            # or a quick answer would be ignored.
+            if reply:
+                events.put_nowait(reply)
 
         async def send_events() -> None:
             while True:
@@ -140,16 +147,16 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
 
         show("started", shop=_shop(talk.call.shop), order=talk.call.current_order())
         sender = asyncio.create_task(send_events())
-        turn = asyncio.create_task(asyncio.to_thread(take_turn, talk.start))
+        turn = asyncio.create_task(take_turn(talk.start))
         try:
             while (message := await socket.receive_json()).get("type") != "hang_up":
                 if not turn.done():
                     continue  # the page waits for the reply before sending more
                 words = str(message.get("text", "")).strip()[:1000]
                 if message.get("type") == "say" and words:
-                    turn = asyncio.create_task(asyncio.to_thread(take_turn, lambda: talk.say(words)))
+                    turn = asyncio.create_task(take_turn(lambda words=words: talk.say(words)))
                 elif message.get("type") == "try_again":
-                    turn = asyncio.create_task(asyncio.to_thread(take_turn, talk.try_again))
+                    turn = asyncio.create_task(take_turn(talk.try_again))
             talk.hang_up()
             sender.cancel()
             await socket.send_json({"type": "ended", "order": talk.call.confirmed_order, "notes": talk.call.notes})
