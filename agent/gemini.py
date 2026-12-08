@@ -15,7 +15,7 @@ from sales_brain import logs, settings
 # On the free plan, gemini-4-hydrogen allows only 20 requests a day, about one call. This one
 # allows far more and replies faster. With "minimal" thinking it ignored what the shopkeeper said.
 MODEL = "gemini-3.5-flash-lite"
-THINKING = "medium"
+THINKING = "low"  # with "medium", replies took 13 to 23 seconds on a real call
 TIMEOUT_SECONDS = 30
 WAITS_SECONDS = (1, 3, 6)  # before each new try, when Gemini is busy or fails
 
