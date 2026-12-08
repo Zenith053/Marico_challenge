@@ -2,7 +2,7 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the AI agent by text (steps 1 and 2 of 4 are done). In the sales brain, steps 1 to 6 of 7 are done, and step 7 waits until the prototype talks. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** building the AI agent by text (steps 1 to 3 of 4 are done). In the sales brain, steps 1 to 6 of 7 are done, and step 7 waits until the prototype talks. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
@@ -22,8 +22,8 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 |---|---|---|---|
 | 1. Instructions | Rules for every call, plus a brief for this shop | `python -m agent.instructions R003` | **Done** |
 | 2. Connect the tools | The AI uses our order tools, and a new one to note callbacks and complaints | An order in Hinglish gives the right order record | **Done** |
-| 3. Chat screen | Type as the shopkeeper and see which tools the AI used | Complete one call from greeting to confirmation | **Next** |
-| 4. Try it | Messy Hinglish and the 19 scenarios | Every scenario meets its pass criteria | |
+| 3. Chat screen | Type as the shopkeeper and see which tools the AI used | `python -m agent.chat R003` | **Done**, not yet tried with the real AI |
+| 4. Try it | Messy Hinglish and the 19 scenarios | Every scenario meets its pass criteria | **Next** |
 
 The AI is Gemini 3.5 Flash-Lite. Its key goes in `.env` as `GEMINI_API_KEY`, which git ignores. The free plan allows 15 requests a minute for this model, and only 20 a day for Gemini 4 Hydrogen. The model is set in `agent/gemini.py`.
 
