@@ -25,7 +25,7 @@ OUTCOMES = (
 )
 # With one of these noted, a call can end while an order is still open.
 CLOSING_OUTCOMES = {"callback", "human_request", "do_not_call", "wrong_number", "not_interested"}
-MOODS = ("frustrated", "pleased", "neutral")
+MOODS = ("frustrated", "pleased", "neutral", "too_many_calls")
 TRIAL_RESULTS = ("selling", "not_selling", "too_early")
 
 

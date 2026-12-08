@@ -294,9 +294,11 @@ class Store:
             complaints[row["retailer_id"]].append((date.fromisoformat(row["day"]), row["details"]))
         on_hold = {r["retailer_id"]: reason for kind, reason in ON_HOLD.items() for r in self._notes(kind)}
 
-        reactions = defaultdict(list)
+        reactions, annoyed = defaultdict(list), set()
         for row in self._db.execute("SELECT * FROM reactions JOIN calls USING (call_id) ORDER BY id"):
             day = date.fromisoformat(row["day"])
+            if row["mood"] == "too_many_calls":
+                annoyed.add(row["call_id"])
             if (today - day).days <= settings.REMEMBER_DAYS:
                 reactions[row["retailer_id"]].append(Reaction(day, row["mood"], row["words"]))
 
@@ -319,6 +321,7 @@ class Store:
                 not_taken=self._not_taken(calls[shop]),
                 missed=self._missed(calls[shop], today),
                 reactions=tuple(reactions[shop][-3:]),
+                fewer_calls=_steps(calls[shop], annoyed),
             )
         return memory
 
@@ -408,6 +411,19 @@ class Store:
             """SELECT f.*, c.retailer_id, c.day FROM follow_ups f JOIN calls c USING (call_id)
                WHERE done = 0 AND kind != 'not_interested' ORDER BY f.id"""
         ).fetchall()
+
+
+def _steps(calls: list[sqlite3.Row], annoyed: set[str]) -> int:
+    """How far we have moved towards fewer calls for this shop."""
+    steps = orders = 0
+    for call in calls:
+        if call["call_id"] in annoyed:
+            steps, orders = min(steps + 1, settings.MOST_STEPS), 0
+        elif call["status"] == "confirmed" and steps:
+            orders += 1
+            if orders == settings.ORDERS_TO_STEP_BACK:
+                steps, orders = steps - 1, 0
+    return steps
 
 
 def _average(orders: list[tuple[date, int]]) -> int:

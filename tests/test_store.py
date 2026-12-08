@@ -342,6 +342,42 @@ def test_his_share_of_a_short_product_is_a_little_bigger(calls, store):
         assert fair_shares(data, "R003")["P006"] == now
 
 
+# When he says we call too often
+
+TOO_OFTEN = "roz roz phone kyun karte ho"
+
+
+def test_we_call_less_often_and_suggest_a_little_more(calls):
+    gap = calls.workbook.retailers["R003"].order_every_days
+    usual = {s.product.sku: s.units for m in plan(calls.data(later(9)), "R003", today=later(9)).lead for s in m.sizes}
+
+    calls.start().note_reaction("too_many_calls", TOO_OFTEN)
+    memory = calls.data().memory_of("R003")
+    assert memory.fewer_calls == 1 and not memory.upset  # so it never moves him up the call list
+    due = next(day for day in range(1, 30) if check_shop(calls.data(later(day)), "R003", later(day)))
+    assert due == -(-gap // 2)  # half his usual gap, instead of the next day
+    now = {s.product.sku: s.units for m in plan(calls.data(later(9)), "R003", today=later(9)).lead for s in m.sizes}
+    assert now["P001"] > usual["P001"] and all(now[sku] <= units * 1.2 for sku, units in usual.items() if sku in now)
+    assert "we now call less often and suggest a little more" in for_shop(calls.data(later(9)), "R003", later(9))
+
+
+def test_each_complaint_is_a_step_and_orders_bring_us_back(calls):
+    for day in range(5):
+        calls.start(day=later(day)).note_reaction("too_many_calls", TOO_OFTEN)
+    steps = [calls.data(later(5)).memory_of("R003").fewer_calls]
+    for day in range(5, 12):
+        calls.order(day=later(day), P001=5)
+        steps.append(calls.data(later(day)).memory_of("R003").fewer_calls)
+    assert steps == [3, 3, 2, 2, 1, 1, 0, 0]
+
+
+def test_a_callback_he_asked_for_is_still_made(calls):
+    call = calls.start()
+    call.note_reaction("too_many_calls", TOO_OFTEN)
+    call.note_outcome("callback", "Tomorrow", later(1).isoformat())
+    assert check_shop(calls.data(later(1)), "R003", later(1)).is_callback
+
+
 def test_a_smaller_number_that_fits_is_not_a_miss(calls):
     call = calls.start()
     call.set_item("P001", 500)  # 134 in stock, so perhaps we heard it wrong

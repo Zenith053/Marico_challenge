@@ -156,6 +156,17 @@ def test_the_next_call_starts_with_what_he_could_not_get(page, workbook):
         assert phone.tools[-1]["order"]["items"][0]["units"] == 6
 
 
+def test_he_says_we_call_too_often(page, workbook):
+    with page.websocket_connect("/api/call/R003?voice=1", headers=ORIGIN) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert "कम call करेंगे" in phone.say("रोज रोज फोन क्यों करते हो")
+        phone.hang_up()
+    store = Store(workbook)
+    assert store.update(workbook).memory_of("R003").fewer_calls == 1
+    store.close()
+
+
 def test_after_three_unclear_answers_a_person_is_offered(page):
     with dial(page) as socket:
         phone = Phone(socket)

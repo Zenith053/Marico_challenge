@@ -27,6 +27,7 @@ class Basis(Enum):
     USUAL = "usual quantity"
     UNTIL_NEXT_ORDER = "enough until the next usual order"
     WITH_EXTRA = "a little extra, as there is plenty in stock"
+    FEWER_CALLS = "a little extra, so that we don't have to call him so often"
     TOP_UP = "what he usually needs, minus what he should have left"
     FAIR_SHARE = "his fair share, as other shops need it too"
     ALL_IN_STOCK = "all the distributor has"
@@ -106,7 +107,8 @@ def _round(numerator: int, denominator: int) -> int:
 
 
 def quantity(
-    shop: Retailer, purchase: Purchase, product: Product, item: ShelfItem, stock: int, share: int
+    shop: Retailer, purchase: Purchase, product: Product, item: ShelfItem, stock: int, share: int,
+    fewer_calls: int = 0,
 ) -> tuple[int, Basis]:
     """How many to suggest, up to the shop's fair share of the distributor's stock."""
     usual = _round(purchase.last_quantity + purchase.previous_quantity, 2)
@@ -123,10 +125,11 @@ def quantity(
     if item.label is Label.FINE:
         units, basis = base - math.floor(item.units_left + 0.5), Basis.TOP_UP
     else:
-        with_extra = math.floor(round(base * (1 + settings.EXTRA_WHEN_LOW), 6) + 0.5)
+        extra = settings.EXTRA_WHEN_LOW + settings.UNITS_PER_STEP * fewer_calls
+        with_extra = math.floor(round(base * (1 + extra), 6) + 0.5)
         room = math.floor(round(item.daily_sales * settings.MAX_DAYS_OF_STOCK - item.units_left, 6))
         if min(with_extra, room) > base:
-            units, basis = min(with_extra, room), Basis.WITH_EXTRA
+            units, basis = min(with_extra, room), Basis.FEWER_CALLS if fewer_calls else Basis.WITH_EXTRA
     units = max(units, product.min_order_units)
 
     most = min(max(share, product.min_order_units), stock)
@@ -155,7 +158,9 @@ def plan(
         if stock == 0:
             out_of_stock.append(product)
             continue
-        units, basis = quantity(shop, purchases[item.sku], product, item, stock, shares[item.sku])
+        units, basis = quantity(
+            shop, purchases[item.sku], product, item, stock, shares[item.sku], data.memory_of(retailer_id).fewer_calls
+        )
         if units:
             suggestion = Suggestion(product, units, units * product.price_inr, basis, item)
             (soon if suggestion.he_decides else low).append(suggestion)

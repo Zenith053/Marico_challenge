@@ -69,6 +69,14 @@ REMEMBER_DAYS = 60
 EXTRA_FOR_MISSED = 0.10
 EXTRA_IF_UPSET = 0.10
 
+# If he says we call too often, we take a step: wait longer between calls, and suggest a little more
+# each time so that he doesn't run out. Each time he says it adds a step. After some orders without
+# a complaint about it, we go one step back. Our assumptions, to be adjusted as we learn.
+MOST_STEPS = 3
+WAIT_PER_STEP = 0.25  # of his usual gap between orders, on top of REST_AFTER_ORDER
+UNITS_PER_STEP = 0.10  # on top of EXTRA_WHEN_LOW, with the same limits
+ORDERS_TO_STEP_BACK = 2
+
 # The most calls in one day, for the 97 shops we can call.
 CALLS_PER_DAY = 20
 

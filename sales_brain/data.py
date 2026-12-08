@@ -100,7 +100,7 @@ class Missed:
 @dataclass(frozen=True)
 class Reaction:
     day: date
-    mood: str  # frustrated, pleased or neutral
+    mood: str  # frustrated, pleased, neutral or too_many_calls
     words: str  # his own
 
 
@@ -118,6 +118,7 @@ class Memory:
     not_taken: dict[str, date] = field(default_factory=dict)  # low, but left out of his order that day
     missed: dict[str, Missed] = field(default_factory=dict)  # by SKU, until we have offered it again
     reactions: tuple[Reaction, ...] = ()  # the last few, oldest first
+    fewer_calls: int = 0  # steps towards fewer calls and bigger orders; 0 is normal
 
     @property
     def upset(self) -> bool:

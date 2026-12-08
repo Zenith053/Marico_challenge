@@ -17,6 +17,7 @@ from sales_brain.suggest import plan
 
 _YES = re.compile(r"\b(haa?n|ji|yes|ok|okay|theek|thik|confirm|kar do|bhej do|done)\b", re.I)
 _SEND = re.compile(r"\b(bhej|kar do|ok|okay)\b", re.I)
+_TOO_OFTEN = re.compile(r"\b(baar baar|bar bar|roz roz|roz|itn[aei])\b.*\b(call|phone)", re.I)
 _UPSET = re.compile(r"\b(kabhi\b.*\bnah?i|hamesha|har baar|pareshan|bekar)", re.I)
 _NO = re.compile(r"\b(nahi|nahin|no|nope|rehne|mat)\b", re.I)
 _ENOUGH = re.compile(r"\b(bas|that'?s all|itna hi|ho gaya)\b", re.I)
@@ -49,6 +50,10 @@ _PHRASES = {
     "person": ("Theek hai ji, hamari team se koi aapko call karega.", "ठीक है जी, हमारी team से कोई आपको call करेगा।"),
     "closing": ("Ab main phone rakhta hoon ji. Namaste!", "अब मैं phone रखता हूँ जी। नमस्ते!"),
     "sorry": ("Maaf kijiye ji, aapko pareshani hui.", "माफ़ कीजिए जी, आपको परेशानी हुई।"),
+    "less_often": (
+        "Maaf kijiye ji, ab hum kam call karenge. Aaj kuch chahiye, thode zyada din ke liye?",
+        "माफ़ कीजिए जी, अब हम कम call करेंगे। आज कुछ चाहिए, थोड़े ज़्यादा दिन के लिए?",
+    ),
     "back": (
         "Pichli baar {product} poora nahi mil paya tha, ab aa gaya hai. {units} bhej doon?",
         "पिछली बार {product} पूरा नहीं मिल पाया था, अब आ गया है। {units} भेज दूँ?",
@@ -77,7 +82,8 @@ _HINDI = {
     "haan": "हां हाँ हा", "ji": "जी", "nahi": "नहीं नही", "bas": "बस", "theek": "ठीक", "rehne": "रहने", "mat": "मत",
     "kar": "कर", "do": "दो", "bhej": "भेज", "aur": "और", "confirm": "कंफर्म कन्फर्म कंफ़र्म", "ok": "ओके",
     "ho": "हो", "gaya": "गया", "itna": "इतना", "hi": "ही", "wala": "वाला वाली वाले",
-    "kabhi": "कभी", "hamesha": "हमेशा", "har": "हर", "baar": "बार", "pareshan": "परेशान", "bekar": "बेकार",
+    "kabhi": "कभी", "hamesha": "हमेशा", "har": "हर", "baar": "बार", "pareshan": "परेशान", "roz": "रोज", "itne": "इतने",
+    "call": "कॉल", "phone": "फोन", "bekar": "बेकार",
     "parachute": "पैराशूट पेराशूट पैराशुट पाराशूट", "saffola": "सफोला सफ़ोला सैफोला साफोला", "gold": "गोल्ड",
     "oats": "ओट्स ओट", "masala": "मसाला", "honey": "हनी शहद", "active": "एक्टिव", "peanut": "पीनट", "butter": "बटर",
     "nihar": "निहार", "livon": "लिवोन लिवॉन लीवोन", "serum": "सीरम", "set": "सेट", "wet": "वेट", "gel": "जेल",
@@ -116,6 +122,7 @@ class PracticeAI:
         sizes = [s for mention in result.lead for s in mention.sizes]
         self._back = {b.product.sku for b in result.back}
         self._to_suggest = [(b.product, b.units) for b in result.back] + [(s.product, s.units) for s in sizes]
+        self._annoyed = False  # he has just said we call too often
         self._unavailable = ""  # the SKU we last said isn't available
         self._heard = ""  # his last words, as he said them
         self._about: Product | None = None  # the product we last asked about
@@ -150,6 +157,9 @@ class PracticeAI:
         if unclear_before == 3 and _YES.search(words) and not _NO.search(words):
             return self._use(("note_outcome", {"kind": "human_request", "details": "The AI couldn't understand him"}))
 
+        if _TOO_OFTEN.search(words):
+            self._annoyed = True
+            return self._use(("note_reaction", {"mood": "too_many_calls", "their_words": self._heard}))
         if _UPSET.search(words) and not _QUANTITY.search(words):
             about = {"product_sku": self._unavailable} if self._unavailable else {}
             return self._use(("note_reaction", {"mood": "frustrated", "their_words": self._heard} | about))
@@ -223,6 +233,9 @@ class PracticeAI:
             return _say(self._phrase("change"))
         if name == "note_outcome":
             return self._goodbye("person")
+        if name == "note_reaction" and self._annoyed:
+            self._annoyed, self._about, self._offer = False, None, 0
+            return _say(self._phrase("less_often"))
         if name == "note_reaction":
             return self._next(self._phrase("sorry"))
 

@@ -121,7 +121,8 @@ DECLARATIONS = [
         "note_reaction",
         "Remember how they reacted, so that the next call starts better. Use it when they are clearly "
         "frustrated or pleased, or say something worth knowing next time, such as 'kabhi saaman rehta hi "
-        "nahi hai'. Not for ordinary answers. Don't tell them you are noting it. "
+        "nahi hai'. too_many_calls: they are annoyed by how often we call, so we will call less often. If they "
+        "want no calls at all, use note_outcome with do_not_call instead. Not for ordinary answers. Don't tell them you are noting it. "
         "not_their_words: copy the words exactly as they said them.",
         mood={"type": "string", "enum": list(MOODS), "description": "neutral if it is only useful to know"},
         their_words={"type": "string", "description": "The important part, copied exactly, at most one sentence"},

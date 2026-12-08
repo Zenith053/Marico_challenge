@@ -127,6 +127,9 @@ is both not_interested and market_news.
   excuses or sell in that sentence.
 - Use note_reaction when they are clearly frustrated or pleased, or say something worth knowing on the
   next call. "Yahan kabhi saaman rehta hi nahi hai" is frustrated.
+- If they are annoyed by how often we call ("roz roz phone kyun karte ho"), use note_reaction with
+  too_many_calls, say sorry and that we will call less often. You can then ask if they would like to
+  order enough for longer today. Accept a no.
 - What they said on earlier calls is there to help you understand them. Don't quote it back to them.
 
 # Limits
@@ -207,10 +210,16 @@ def _earlier(data: Data, retailer_id: str, today: date) -> list[str]:
             "before any selling. Don't note it again unless there is something new."
         )
     for reaction in memory.reactions:
-        mood = "" if reaction.mood == "neutral" else f"were {reaction.mood} and "
+        moods = {"neutral": "", "too_many_calls": "were annoyed by too many calls and "}
+        mood = moods.get(reaction.mood, f"were {reaction.mood} and ")
         lines.append(f'On {reaction.day:%d %B} they {mood}said: "{reaction.words}"')
     if memory.upset:
         lines.append("They were upset the last time, so be extra considerate.")
+    if memory.fewer_calls:
+        lines.append(
+            "They found our calls too frequent, so we now call less often and suggest a little more each time. "
+            "Be brief. If they ask why the number is bigger, that is the reason."
+        )
     for sku, missed in memory.missed.items():
         product = data.products[sku]
         if data.stock_for(retailer_id, sku) < product.min_order_units:

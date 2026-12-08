@@ -69,8 +69,10 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     if memory.callback and memory.callback.day > today:
         return None
     days_since_order = min((today - p.order_date).days for p in purchases.values())
+    rest = shop.order_every_days * (settings.REST_AFTER_ORDER + settings.WAIT_PER_STEP * memory.fewer_calls)
     if memory.callback is None and (
-        days_since_order < shop.order_every_days * settings.REST_AFTER_ORDER
+        days_since_order < rest
+        or (memory.fewer_calls and memory.last_call and (today - memory.last_call).days < rest)
         or memory.last_call == today
         or (memory.said_no and (today - memory.said_no).days < settings.DAYS_AFTER_NO)
     ):

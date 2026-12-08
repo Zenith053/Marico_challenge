@@ -16,6 +16,7 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Done** |
 | 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | **Done** |
 | 8. Reactions and missed products | Remembers what he couldn't get, his mood and important lines, and puts him a little ahead once the product is back | `python -m sales_brain.store stock D001 P012 40` brings Livon back, and the next call starts with it | **Done**, not yet tried with the real AI |
+| 9. Fewer calls | If he says we call too often, waits longer and suggests a little more each time, then steps back as he orders without complaining | Say "roz roz phone kyun karte ho" on a call | **Done**, not yet tried with the real AI. The values are in `sales_brain/settings.py` |
 
 ## AI text agent build steps
 
