@@ -108,6 +108,29 @@ def test_a_yes_to_half_a_read_back_does_not_count(tools, call, missed, status):
     assert call.confirmed_order["total_inr"] == 1760
 
 
+def test_a_yes_with_a_no_in_it_is_checked_only_once(tools, call):
+    tools.run("set_item", ADD_10)
+    tools.run("read_order", {})
+    tools.shopkeeper_spoke("koi problem nahi, bhej do")
+    for _ in range(2):  # the AI can't get past it by trying again
+        assert tools.run("confirm_order", YES)["status"] == "not_a_yes"
+    tools.shopkeeper_spoke("arre koi problem nahi, bhej do")
+    assert tools.run("confirm_order", {"their_answer": "unclear"})["status"] == "not_a_yes"
+    assert tools.run("confirm_order", YES)["status"] == "ok"
+
+
+@pytest.mark.parametrize("missed, changes_only", [("", True), ("Saffola Honey 4. Confirm kar doon?", False)])
+def test_he_hears_the_whole_order_once(tools, missed, changes_only):
+    tools.run("set_item", ADD_10)
+    tools.run("set_item", ADD_10 | {"sku": "P019", "quantity": 4})
+    tools.run("read_order", {})
+    tools.shopkeeper_spoke("nahi, Parachute 5 karo", missed)
+    assert tools.run("set_item", ADD_10 | {"quantity": 5})["status"] == "ok"
+    assert ("changed" in tools.run("read_order", {})) == changes_only
+    tools.shopkeeper_spoke("haan")
+    assert tools.run("confirm_order", YES)["order"]["total_inr"] == 1600
+
+
 @pytest.mark.parametrize("also_said, status", [
     ("Lagta hai aap busy hain, main phone rakh raha hoon.", "read_back_first"),  # his haan may be to this
     ("Toh ji, order confirm kar doon?", "ok"),

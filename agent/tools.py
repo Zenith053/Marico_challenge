@@ -11,8 +11,9 @@ from sales_brain.live_call import MOODS, OUTCOMES, TRIAL_RESULTS, LiveCall
 
 _SKU = {"type": "string", "description": "The product's code from the product list, such as P001"}
 
-# If his answer to the read-back has any of these, we don't place the order, whatever the AI
-# thinks. At worst, "nahi nahi, kar do" makes us ask once more.
+# If his answer to the read-back has any of these, we ask once more before placing the order, even if
+# the AI thinks it was a yes. If he answers like that again, as in "koi problem nahi, bhej do", the
+# AI decides.
 _NO = re.compile(
     r"\b(no|nope|not|don'?t|cancel|wait|stop|nah?i+n?|nako|mat|ruko|rukiye|rehne|chhodo|chodo)\b"
     r"|नहीं|नही|मत|रुको|रुकिए|रहने|कैंसल",
@@ -87,15 +88,17 @@ DECLARATIONS = [
     ),
     _tool(
         "read_order",
-        "Get the full order and total to read back. Use it when the shopkeeper has finished ordering, and "
-        "again after any change. Say every item, size, quantity and the total, then ask for a clear yes.",
+        "Get the order and total to read back. Use it when the shopkeeper has finished ordering, and again "
+        "after any change. Say every item, size, quantity and the total, then ask for a clear yes. But if the "
+        "answer has `changed`, they have already heard the rest: say only those items and the new total, then "
+        "ask. There, 0 units means it was removed.",
     ),
     _tool(
         "confirm_order",
         "Place the order. Use it only after the shopkeeper has heard the full read-back and clearly said "
         "yes to it. Never use it after a no, a correction or a question. ok: it is placed, so thank them, "
-        "and don't talk about delivery. not_a_yes: it is NOT placed, so ask what to change or whether to "
-        "leave the order. read_back_first: use read_order and ask again. wait_for_yes: they haven't "
+        "and don't talk about delivery. not_a_yes: it is NOT placed. If they want a change, make it. "
+        "Otherwise ask once more, plainly, whether to place it. read_back_first: use read_order and ask again. wait_for_yes: they haven't "
         "answered the read-back yet, so say it and wait. stock_changed: say how many are available now. "
         "cancelled: the earlier order is cancelled. empty: nothing is ordered.",
         their_answer={
@@ -169,6 +172,8 @@ class Toolbox:
         self._all_words: set[str] = set()  # everything he has said on this call
         self._read_this_turn = False
         self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
+        self._doubted = False  # the AI took his last words as a yes, but they had a "no" in them
+        self._asked_again = False  # he is answering after we doubted his yes
         self._unusual: list[dict] = []  # quantities to check with him before adding them
 
     def shopkeeper_spoke(self, words: str, missed: str = "", also_said: str = "") -> None:
@@ -183,6 +188,7 @@ class Toolbox:
         self._words = words
         self._all_words |= _split(words)
         self._read_this_turn = False
+        self._asked_again, self._doubted = self._doubted, False
         self._unusual.clear()
 
     def run(self, name: str, arguments: dict | None) -> dict:
@@ -197,11 +203,16 @@ class Toolbox:
         if name == "confirm_order":
             if self._read_this_turn:
                 too_early = "wait_for_yes"
-            elif arguments["their_answer"] != "clear_yes" or _says_no(self._words):
+            elif arguments["their_answer"] != "clear_yes":
                 too_early = "not_a_yes"
+            elif _says_no(self._words) and not self._asked_again:
+                too_early = "not_a_yes"
+                self._doubted = True
             elif self._read_again:
                 too_early = "read_back_first"
             arguments = {}  # their_answer was only for this check
+        elif name == "read_order":
+            arguments = {"whole": self._read_again or self._read_this_turn}  # or he hasn't heard it all yet
         elif name == "note_reaction" and not self._are_his(arguments["their_words"]):
             too_early = "not_their_words"
         elif name == "set_item" and arguments in self._unusual:

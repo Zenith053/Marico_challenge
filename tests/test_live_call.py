@@ -256,6 +256,20 @@ def test_a_correction_needs_a_new_read_back(call):
     assert call.confirm_order()["order"]["items"][0]["units"] == 15
 
 
+def test_after_a_correction_only_the_changes_need_saying(call):
+    for sku, units in (("P001", 10), ("P019", 4), ("P010", 8)):
+        call.set_item(sku, units)
+    assert "changed" not in call.read_order(whole=False)  # he hasn't heard any of it yet
+    call.set_item("P001", 5)
+    call.set_item("P019", 0)
+    call.set_item("P014", 6)
+    answer = call.read_order(whole=False)
+    assert [(i["sku"], i["units"]) for i in answer["changed"]] == [("P001", 5), ("P019", 0), ("P014", 6)]
+    assert [i["sku"] for i in answer["items"]] == ["P001", "P010", "P014"]
+    assert "changed" not in call.read_order(whole=False)  # he asked to hear it again
+    assert call.confirm_order()["status"] == "ok"
+
+
 def test_confirming_twice_does_not_create_a_second_order(call):
     call.set_item("P001", 10)
     call.read_order()

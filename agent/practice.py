@@ -64,6 +64,7 @@ _PHRASES = {
     "no_order": ("Theek hai ji, abhi koi order nahi. Dhanyavaad!", "ठीक है जी, अभी कोई order नहीं। धन्यवाद!"),
     "item": ("{product} ke {units} piece", "{product} के {units} piece"),
     "read": ("Aapka order: {items}. Total {total} rupaye. Confirm kar doon?", "आपका order: {items}। Total {total} रुपये। Confirm कर दूँ?"),
+    "read_changes": ("{items}. Ab total {total} rupaye. Confirm kar doon?", "{items}। अब total {total} रुपये। Confirm कर दूँ?"),
     "placed": ("Shukriya ji, order confirm ho gaya.", "शुक्रिया जी, order confirm हो गया।"),
     "change": ("Kya badalna hai ji?", "क्या बदलना है जी?"),
     "ask_pieces": ("{product} kitne piece chahiye ji? Box ka size mujhe nahi pata.", "{product} कितने piece चाहिए जी? Box का size मुझे नहीं पता।"),
@@ -134,6 +135,7 @@ class PracticeAI:
         self._about: Product | None = None  # the product we last asked about
         self._offer = 0  # how many we suggested of it
         self._read = False  # he is answering the read-back
+        self._correcting = False  # he changed something after the read-back
         self._greeted = False
         self._started = False  # he has answered the greeting
         self._unclear = 0  # how many times in a row we didn't understand him
@@ -173,6 +175,7 @@ class PracticeAI:
         items, unclear = self._items(words)
         if interrupted and offered[1] and offered[0] not in [self._about, *(item[0] for item in items)]:
             self._to_suggest.insert(0, offered)  # he may not have heard it, so suggest it again later
+        self._correcting = read and bool(items)
         if items:
             return self._use(*[("set_item", {"sku": p.sku, "quantity": n, "unit": unit}) for p, n, unit in items])
         if unclear:
@@ -228,9 +231,10 @@ class PracticeAI:
                 return self._goodbye("no_order")
             self._read = True
             items = ", ".join(
-                self._phrase("item", product=f"{i['product']} {i['pack_size']}", units=i["units"]) for i in result["items"]
+                self._phrase("item", product=f"{i['product']} {i['pack_size']}", units=i["units"])
+                for i in result.get("changed", result["items"])
             )
-            return _say(self._phrase("read", items=items, total=f"{result['total_inr']:,}"))
+            return _say(self._phrase("read_changes" if "changed" in result else "read", items=items, total=f"{result['total_inr']:,}"))
         if name == "confirm_order":
             if result["status"] == "ok":
                 return self._goodbye("placed")
@@ -254,6 +258,9 @@ class PracticeAI:
                 units = item.get("heard_units", item.get("available_units"))
                 return _say(" ".join([*said, self._phrase(item["status"], product=product, units=units)]))
             said.append(self._phrase("added" if item.get("units") else "removed", product=product, units=item.get("units")))
+        if self._correcting:
+            self._correcting = False
+            return self._use(("read_order", {}))
         return self._next(" ".join(said))
 
     def _next(self, before: str = "") -> Answer:
