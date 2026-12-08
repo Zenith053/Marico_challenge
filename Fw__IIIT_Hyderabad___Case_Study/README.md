@@ -33,7 +33,7 @@ The AI is Gemini 3.5 Flash-Lite. Its key goes in `.env` as `GEMINI_API_KEY`, whi
 |---|---|---|---|
 | 1. Call page | Today's shops, the conversation and the live order | `python -m agent.web`, then open http://127.0.0.1:8000 | **Done** |
 | 2. Speak and listen | Talk to the agent instead of typing | Tick "Talk instead of typing" and place an order by voice | Built, not yet tried with a real microphone |
-| 3a. Interruptions | He can talk over the agent, and it fills long silences | Say "ruko" while it talks and it stops. `python -m agent.web --delay 2` shows how it covers a slow AI | Built, not yet tried with a real microphone |
+| 3a. Interruptions | He can talk over the agent, and it fills long silences | Say "ruko" while it talks and it stops. `python -m agent.web --delay 2` shows how it covers a slow AI | Built. On loudspeakers it interrupted itself; fixed with Chrome's echo cancellation, to be tried again |
 | 3b. Long silence and unclear speech | Ends the call politely if he is gone, and asks again if it can't hear him | Say nothing after its second try | **Next** |
 | 4. Real AI by voice | The same page with Gemini | `python -m agent.web --gemini` | |
 
