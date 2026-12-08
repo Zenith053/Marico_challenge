@@ -13,9 +13,10 @@ from enum import Enum
 
 from sales_brain import logs, settings
 from sales_brain.cross_sell import NewProduct, pick_new_product
-from sales_brain.data import Data, DataError, Product, Purchase, Retailer, load
+from sales_brain.data import Data, DataError, Product, Purchase, Retailer
 from sales_brain.share import fair_shares
 from sales_brain.shelf import DAYS_IN_MONTH, Label, ShelfItem, read_arguments, shelf
+from sales_brain.store import open_store
 
 log = logs.build.getChild("suggest")
 
@@ -78,6 +79,14 @@ class Plan:
         if self.new_product:
             names.append(self.new_product.product.name)
         return [name for name in names if name not in covered][: settings.NAMES_AT_ONCE]
+
+    def to_save(self) -> list[tuple[str, str, int]]:
+        """Every product to bring up, as (SKU, kind, units), for the database."""
+        saved = [(s.product.sku, "first", s.units) for mention in self.lead for s in mention.sizes]
+        saved += [(s.product.sku, "next", s.units) for mention in self.later for s in mention.sizes]
+        if self.new_product:
+            saved.append((self.new_product.product.sku, "new", self.trial_units))
+        return saved
 
 
 def _round(numerator: int, denominator: int) -> int:
@@ -211,7 +220,7 @@ def main(arguments: list[str] | None = None) -> int:
     logs.start()
     log.info("Showing suggestions for %s, shopkeeper told us %s", shop_id, told)
     try:
-        data = load()
+        data, _ = open_store()
         if shop_id not in data.retailers:
             raise ValueError(f"There is no shop {shop_id}")
         result = plan(data, shop_id, told)
@@ -234,7 +243,7 @@ def main(arguments: list[str] | None = None) -> int:
         print(f"  {mention.name} {first.product.pack_size}: {first.units} units, ₹{first.value_inr:,}")
         print(
             f"    {first.shelf.label.value}: last bought {bought.last_quantity}, "
-            f"{bought.days_since} days ago{ask}"
+            f"{(settings.TODAY - bought.order_date).days} days ago{ask}"
         )
         print(f"    {first.units} is {first.basis.value}")
         if others:

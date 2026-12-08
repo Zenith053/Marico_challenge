@@ -6,7 +6,7 @@
 import re
 
 from sales_brain import logs
-from sales_brain.live_call import OUTCOMES, LiveCall
+from sales_brain.live_call import OUTCOMES, TRIAL_RESULTS, LiveCall
 
 _SKU = {"type": "string", "description": "The product's code from the product list, such as P001"}
 
@@ -20,7 +20,7 @@ _NO = re.compile(
 
 
 def _tool(name: str, description: str, **properties) -> dict:
-    optional = {"callback_time"}
+    optional = {"callback_day", "callback_time"}
     return {
         "type": "function",
         "name": name,
@@ -95,14 +95,27 @@ DECLARATIONS = [
         "as a wrong delivery. human_request: they want to speak to a person. do_not_call: they don't want "
         "any more calls. wrong_number: this isn't the shop. not_interested: they don't want to order. "
         "request: something you can't give, such as a discount. market_news: useful news, such as a "
-        "competitor's offer. ok: you can say it is noted. ask_time: ask what time suits them.",
+        "competitor's offer. ok: you can say it is noted. ask_time: ask when suits them. check_time: the day "
+        "or time is in the past or written wrongly, so correct it, or ask them if you aren't sure.",
         kind={"type": "string", "enum": list(OUTCOMES)},
         details={"type": "string", "description": "What they said, in one short English sentence"},
+        callback_day={
+            "type": "string",
+            "description": "The day to call back, as YYYY-MM-DD. Needed for a callback. Work it out from "
+            "today's date: '5 baje ke baad' is today, 'kal' is tomorrow. Never make up a day.",
+        },
         callback_time={
             "type": "string",
-            "description": "When to call back, in English, such as 'today after 5 PM'. Needed for a "
-            "callback. Use 'any time' if they have no preference. Never make up a time.",
+            "description": "The earliest time to call, as 24-hour HH:MM. Shops mean daytime, so 5 baje is "
+            "17:00. Leave it out if they gave no time. For 'subah' use 10:00, 'dopahar' 13:00, 'shaam' 17:00.",
         },
+    ),
+    _tool(
+        "note_trial",
+        "Record how a product the shop is trying is selling. Use it when they answer your question about "
+        "the product under 'Trying now'. too_early: they can't tell yet, or it hasn't arrived.",
+        sku=_SKU,
+        result={"type": "string", "enum": list(TRIAL_RESULTS)},
     ),
 ]
 

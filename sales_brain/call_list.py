@@ -5,18 +5,20 @@ Run `python -m sales_brain.call_list` to see today's calls.
 
 import sys
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, time
 from enum import Enum
 from itertools import groupby
 
 from sales_brain import logs, settings
-from sales_brain.data import Data, DataError, Product, Retailer, load
+from sales_brain.data import Data, DataError, Product, Retailer
 from sales_brain.shelf import Label, shelf
+from sales_brain.store import open_store
 
 log = logs.build.getChild("call_list")
 
 
 class Reason(Enum):
+    CALLBACK = "asked us to call back"
     RUNNING_LOW = "running low"
     OVERDUE = "overdue for an order"
 
@@ -28,6 +30,15 @@ class Call:
     low: list[Product]  # likely low and in stock at the distributor, highest value first
     low_value_inr: float  # his usual quantity of each low product, at the billing price
     days_since_order: int
+    callback_at: time | None = None  # the time he chose, if he asked for a callback
+
+    @property
+    def is_callback(self) -> bool:
+        return Reason.CALLBACK in self.reasons
+
+    @property
+    def start(self) -> time:
+        return self.callback_at or self.shop.call_from
 
     @property
     def sales_at_risk_inr(self) -> float:
@@ -37,7 +48,7 @@ class Call:
 
 @dataclass(frozen=True)
 class CallList:
-    today: list[Call]  # in calling order: by time slot, then most sales at risk first
+    today: list[Call]  # in calling order: by start time, then callbacks, then most sales at risk
     waiting: list[Call]  # also due, but over today's limit
 
 
@@ -45,10 +56,17 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     """Why to call this shop today, or None if we shouldn't."""
     shop = data.retailers[retailer_id]
     purchases = {p.sku: p for p in data.purchases[retailer_id]}
-    if shop.do_not_call or not purchases:
+    memory = data.memory_of(retailer_id)
+    if shop.do_not_call or memory.on_hold or not purchases:
+        return None
+    if memory.callback and memory.callback.day > today:
         return None
     days_since_order = min((today - p.order_date).days for p in purchases.values())
-    if days_since_order < shop.order_every_days * settings.REST_AFTER_ORDER:
+    if memory.callback is None and (
+        days_since_order < shop.order_every_days * settings.REST_AFTER_ORDER
+        or memory.last_call == today
+        or (memory.said_no and (today - memory.said_no).days < settings.DAYS_AFTER_NO)
+    ):
         return None
 
     values = {}
@@ -59,7 +77,7 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
             values[item.sku] = usual * data.products[item.sku].price_inr
     low_value = sum(values.values())
 
-    reasons = []
+    reasons = [Reason.CALLBACK] if memory.callback else []
     if low_value and low_value >= shop.typical_order_inr * settings.WORTH_A_CALL:
         reasons.append(Reason.RUNNING_LOW)
     # Rounded so that exactly 20% over the usual gap counts as overdue.
@@ -68,13 +86,15 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     if not reasons:
         return None
     low = [data.products[sku] for sku in sorted(values, key=lambda sku: (-values[sku], sku))]
-    return Call(shop, tuple(reasons), low, low_value, days_since_order)
+    # If the day he chose has passed, his time has too, so use his usual slot.
+    at = memory.callback.at if memory.callback and memory.callback.day == today else None
+    return Call(shop, tuple(reasons), low, low_value, days_since_order, at)
 
 
 def call_list(data: Data, today: date = settings.TODAY) -> CallList:
-    """Pick the shops with the most sales at risk, then put them in their preferred slots."""
+    """Pick callbacks and the shops with the most sales at risk, then put them in their slots."""
     due = [call for shop_id in data.retailers if (call := check_shop(data, shop_id, today))]
-    due.sort(key=lambda call: (-call.sales_at_risk_inr, -call.days_since_order, call.shop.id))
+    due.sort(key=lambda call: (not call.is_callback, -call.sales_at_risk_inr, -call.days_since_order, call.shop.id))
     chosen, waiting = due[: settings.CALLS_PER_DAY], due[settings.CALLS_PER_DAY :]
     chosen.sort(key=_slot)  # keeps the order within each slot
     log.info("%s: %d shops due, calling %d", today, len(due), len(chosen))
@@ -83,13 +103,14 @@ def call_list(data: Data, today: date = settings.TODAY) -> CallList:
 
 
 def _slot(call: Call) -> tuple:
-    return call.shop.call_from, call.shop.call_until
+    """Start and end. A time he chose has no end, and comes before a slot that starts with it."""
+    return call.start, time.min if call.callback_at else call.shop.call_until
 
 
 def main() -> int:
     logs.start()
     try:
-        data = load()
+        data, _ = open_store()
         result = call_list(data)
     except (DataError, OSError, ValueError) as problem:
         log.error("%s", problem)
@@ -98,7 +119,7 @@ def main() -> int:
 
     print(f"Calls for {settings.TODAY:%d %b %Y}: {len(result.today)} shops")
     for (start, end), calls in groupby(result.today, key=_slot):
-        print(f"\n{start:%H:%M} to {end:%H:%M}")
+        print(f"\n{start:%H:%M} onwards" if end == time.min else f"\n{start:%H:%M} to {end:%H:%M}")
         for call in calls:
             shop = call.shop
             print(

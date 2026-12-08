@@ -1,7 +1,8 @@
 """Estimates what a shop has left of each product and when it will run out.
 
-We can't see the shelf, so we start from the last order and take away usual sales since
-then. If the shopkeeper tells us what is left, that replaces the estimate.
+We can't see the shelf, so we start from the last order, or from what the shopkeeper told us on
+an earlier call, and take away usual sales since then. If he tells us what is left now, that
+replaces the estimate.
 
 Run `python -m sales_brain.shelf R003` to see one shop's shelf, or
 `python -m sales_brain.shelf R003 P017=5` to see it after the shopkeeper says 5 are left.
@@ -15,7 +16,8 @@ from datetime import date, timedelta
 from enum import Enum
 
 from sales_brain import logs, settings
-from sales_brain.data import Data, DataError, Purchase, load
+from sales_brain.data import Data, DataError, Purchase
+from sales_brain.store import open_store
 
 log = logs.build.getChild("shelf")
 
@@ -49,8 +51,12 @@ def estimate(
         raise ValueError(f"Units left can't be negative, got {reported_left}")
 
     told = reported_left is not None
-    start_units = reported_left if told else purchase.last_quantity
-    start_date = today if told else purchase.order_date
+    if told:
+        start_units, start_date = reported_left, today
+    elif purchase.shelf_date is not None:
+        start_units, start_date = purchase.shelf_units, purchase.shelf_date
+    else:
+        start_units, start_date = purchase.last_quantity, purchase.order_date
     days_passed = (today - start_date).days
 
     def days_left(speed: float) -> float:
@@ -140,7 +146,7 @@ def main(arguments: list[str] | None = None) -> int:
     log.info("Showing shelf for %s, shopkeeper told us %s", shop_id, told)
 
     try:
-        data = load()
+        data, _ = open_store()
         if shop_id not in data.retailers:
             raise ValueError(f"There is no shop {shop_id}")
         items = shelf(data, shop_id, told)
@@ -166,7 +172,7 @@ def main(arguments: list[str] | None = None) -> int:
         note = " (shopkeeper told us)" if item.told_by_shopkeeper else ""
         print(
             f"{item.sku:<5} {product.name + ' ' + product.pack_size:<37} "
-            f"{purchase.last_quantity:>6} {purchase.days_since:>8} {item.units_left:>5.1f}  "
+            f"{purchase.last_quantity:>6} {(settings.TODAY - purchase.order_date).days:>8} {item.units_left:>5.1f}  "
             f"{runs_out:<15} {item.label.value}{note}"
         )
     return 0

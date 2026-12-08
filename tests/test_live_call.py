@@ -310,22 +310,28 @@ def test_note_outcome_records_a_complaint_once(call):
         assert call.note_outcome("complaint", "Last order came 5 short")["status"] == "ok"
     assert call.notes == [{
         "call_id": "test-call", "retailer_id": "R003", "kind": "complaint",
-        "details": "Last order came 5 short", "callback_time": None,
+        "details": "Last order came 5 short", "callback_day": None, "callback_time": None,
     }]
     assert call.confirmed_order is None
 
 
-def test_a_callback_needs_a_time(call):
+def test_a_callback_needs_a_day(call):
     assert call.note_outcome("callback", "Busy now")["status"] == "ask_time"
     assert call.notes == []
-    assert call.note_outcome("callback", "Busy now", "today after 5 PM")["status"] == "ok"
-    assert call.notes[0]["callback_time"] == "today after 5 PM"
+    assert call.note_outcome("callback", "Busy now", "2026-11-20", "17:00")["status"] == "ok"
+    assert (call.notes[0]["callback_day"], call.notes[0]["callback_time"]) == ("2026-11-20", "17:00")
+
+
+@pytest.mark.parametrize("day, at", [("2026-11-19", "17:00"), ("tomorrow", ""), ("2026-11-21", "5 PM")])
+def test_a_callback_time_must_be_usable(call, day, at):
+    assert call.note_outcome("callback", "Busy now", day, at)["status"] == "check_time"
+    assert call.notes == []
 
 
 def test_a_new_callback_time_replaces_the_old_one(call):
     call.note_outcome("human_request", "Wants a person")
-    call.note_outcome("human_request", "Wants a person", "tomorrow morning")
-    assert [n["callback_time"] for n in call.notes] == ["tomorrow morning"]
+    call.note_outcome("human_request", "Wants a person", "2026-11-21", "10:00")
+    assert [n["callback_day"] for n in call.notes] == ["2026-11-21"]
 
 
 def test_note_outcome_refuses_an_unknown_kind(call):

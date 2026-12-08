@@ -2,7 +2,7 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the AI agent by text (steps 1 to 3 of 4 are done). In the sales brain, steps 1 to 6 of 7 are done, and step 7 waits until the prototype talks. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** the sales brain is done. The AI agent works by text (steps 1 to 3 of 4 are done), and the next step is trying it on the 19 scenarios. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
@@ -14,7 +14,7 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | **Done** |
 | 5. Call list | Who to call today, in which slot and order | 20 shops today, and the 3 do-not-call shops never appear | **Done** |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Done** |
-| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | Later |
+| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | **Done** |
 
 ## AI text agent build steps
 
@@ -27,18 +27,20 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 
 The AI is Gemini 3.5 Flash-Lite. Its key goes in `.env` as `GEMINI_API_KEY`, which git ignores. The free plan allows 15 requests a minute for this model, and only 20 a day for Gemini 4 Hydrogen. The model is set in `agent/gemini.py`.
 
-### Agreed rules still to build
+### The database
+
+`marico.db` holds everything that happened after the workbook: calls, orders, stock, shelf counts, callbacks and complaints. Git ignores it, and the workbook never changes.
+
+| Command | What it does |
+|---|---|
+| `python -m sales_brain.store` | Shows saved orders and open follow-ups |
+| `python -m sales_brain.store done 3` | Closes follow-up 3 once the team has dealt with it |
+| `python -m sales_brain.store reset` | Deletes everything saved and starts again from the workbook |
+| `MARICO_TODAY=2026-11-25 python -m sales_brain.call_list` | Shows a later day. It works with the other commands too |
+
+### Agreed rules for the conversation
 
 The reasons are in `Design Decisions.md`. The numbers we assumed are in `sales_brain/settings.py`.
-
-**Step 7, call memory**
-
-- Save what `note_outcome` records (callbacks, complaints, requests for a human, market news and "don't call again"). For now, the notes last only for the call.
-- Tables: `shop_products`, `suggestions`, `orders`, `order_items`, `calls`, `follow_ups`, plus stock and do-not-call requests.
-- Save each answer as it happens. When he confirms, save the order, stock and history together.
-- New products go from new to trial (he said yes once) to regular (ordered twice). On the call after a trial order, ask how it sold instead of offering another new product. If it isn't selling, don't push it again.
-- Don't repeat a refused new product for the next 3 calls.
-- Callbacks he asked for go first, at the time he chose. After a "no", wait 3 days.
 
 **Agent's conversation**
 

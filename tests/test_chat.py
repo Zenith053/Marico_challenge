@@ -77,12 +77,12 @@ def test_a_callback_shows_the_note_and_no_order(data):
         data,
         [
             speaks("Namaste ji"),
-            uses("note_outcome", kind="callback", details="Busy", callback_time="today after 5 PM"), speaks("Theek hai"),
+            uses("note_outcome", kind="callback", details="Busy", callback_day="2026-11-20", callback_time="17:00"), speaks("Theek hai"),
         ],
         ["busy hoon, 5 baje ke baad", "/end"],
     )
     assert "No order was confirmed." in screen
-    assert '"callback_time": "today after 5 PM"' in screen
+    assert '"callback_time": "17:00"' in screen
 
 
 def test_he_can_try_again_when_the_ai_is_unavailable(data):

@@ -39,6 +39,7 @@ def test_every_declared_tool_exists_and_runs(call):
         "set_item": ADD_10, "same_as_last_time": {"sku": "P001"}, "read_order": {}, "confirm_order": YES,
         "update_shelf": {"sku": "P001", "units_left": 2},
         "note_outcome": {"kind": "complaint", "details": "Came short"},
+        "note_trial": {"sku": "P001", "result": "selling"},
     }
     assert {tool["name"] for tool in DECLARATIONS} == set(examples)
     for name, arguments in examples.items():

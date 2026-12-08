@@ -8,8 +8,9 @@ from datetime import date
 
 from sales_brain import settings
 from sales_brain.cross_sell import Why
-from sales_brain.data import Data, DataError, Product, Purchase, load
+from sales_brain.data import Data, DataError, Memory, Product, Purchase
 from sales_brain.shelf import Label
+from sales_brain.store import open_store
 from sales_brain.suggest import Mention, Plan, Suggestion, plan
 
 RULES = """\
@@ -28,13 +29,15 @@ shopkeeper reorder Marico products. The shop's distributor delivers the goods an
 
 # How the call goes
 1. Greet them, say you are calling from Marico, and ask if you are speaking to the shop. Until
-   they say yes, reveal nothing about its orders, products or stock.
+   they say yes, reveal nothing about its orders, products, stock or earlier calls.
 2. Ask if they have two minutes. Skip this if they already said to go ahead ("bolo", "boliye",
    "haan bataiye") or started talking about an order.
 3. If they say what they want, take that first. Otherwise bring up the products under "Suggest
    first", one at a time.
 4. Then say the names under "Mention next", at most three at once, and ask if they need any.
    Skip names that either of you has already brought up.
+   If there is a product under "Trying now", ask once how it is selling and use note_trial. If it
+   sells, ask if they want more. If it doesn't, don't push it.
 5. Mention the new product once, at the end. Do this even if they say "bas" (that's all), but not
    if they are busy, annoyed, complaining or not ordering. Ask only about this product and wait for
    the answer before using read_order, so that a "haan" can't be mistaken for confirming the order.
@@ -114,8 +117,9 @@ def _brief(data: Data, retailer_id: str, today: date) -> str:
         "# This call",
         f"Shop: {shop.name}, {shop.city} ({shop.outlet_type})",
         f"Preferred language: {shop.language}",
-        f"Today: {today:%A, %d %B %Y}",
+        f"Today: {today:%A, %d %B %Y} ({today.isoformat()})",
         "",
+        *_earlier(data.memory_of(retailer_id), data, today),
         "## Suggest first",
         *(_lines([_mention(m) for m in result.lead])),
         "",
@@ -137,11 +141,30 @@ def _brief(data: Data, retailer_id: str, today: date) -> str:
         "## Product list",
         "These are all the products you can sell. Stock is what this shop's distributor has.",
         *(
-            _product(p, data.stock_for(retailer_id, p.sku), purchases.get(p.sku))
+            _product(p, data.stock_for(retailer_id, p.sku), purchases.get(p.sku), today)
             for p in data.products.values()
         ),
     ]
     return "\n".join(parts) + "\n"
+
+
+def _earlier(memory: Memory, data: Data, today: date) -> list[str]:
+    """What to remember from earlier calls. Nothing if we haven't spoken before."""
+    lines = []
+    if memory.callback and memory.callback.day <= today:
+        lines.append("They asked for this call, so say you are calling back as they asked.")
+    for day, details in memory.complaints:
+        lines.append(
+            f"Complaint on {day:%d %B}, still with the team: {details}. Say sorry and that the team has it, "
+            "before any selling. Don't note it again unless there is something new."
+        )
+    if memory.said_no:
+        lines.append(f"They didn't want to order on {memory.said_no:%d %B}. Be brief.")
+    parts = ["## From earlier calls", *_lines(lines), ""] if lines else []
+    if memory.trial:
+        product = data.products[memory.trial]
+        parts += ["## Trying now", f"- {product.name} {product.pack_size} ({product.sku}), ordered once", ""]
+    return parts
 
 
 def _lines(items: list[str]) -> list[str]:
@@ -176,10 +199,10 @@ def _new_product(result: Plan) -> list[str]:
     ]
 
 
-def _product(product: Product, stock: int, bought: Purchase | None) -> str:
-    history = (
-        f"last order {bought.last_quantity}, {bought.days_since} days ago" if bought else "never bought"
-    )
+def _product(product: Product, stock: int, bought: Purchase | None, today: date) -> str:
+    history = "never bought"
+    if bought:
+        history = f"last order {bought.last_quantity}, {(today - bought.order_date).days} days ago"
     return (
         f"- {product.sku}: {product.name} {product.pack_size}, price ₹{product.price_inr}, "
         f"MRP ₹{product.mrp_inr}, stock {stock}, {history}"
@@ -192,7 +215,7 @@ def main(arguments: list[str] | None = None) -> int:
         print("Give one shop, for example: python -m agent.instructions R003", file=sys.stderr)
         return 2
     try:
-        data = load()
+        data, _ = open_store()
         if arguments[0] not in data.retailers:
             raise ValueError(f"There is no shop {arguments[0]}")
         print(for_shop(data, arguments[0]))

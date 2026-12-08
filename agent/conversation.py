@@ -9,6 +9,8 @@ from agent.tools import DECLARATIONS, Toolbox
 from sales_brain import logs, settings
 from sales_brain.data import Data
 from sales_brain.live_call import LiveCall
+from sales_brain.store import Store
+from sales_brain.suggest import plan
 
 PICKED_UP = "(The shopkeeper has picked up the phone. Start the call.)"
 MOST_ROUNDS = 8  # of tool requests before the AI must speak; more means it is stuck
@@ -28,22 +30,41 @@ class Reply:
 
 
 class Conversation:
-    def __init__(self, data: Data, retailer_id: str, call_id: str, today: date = settings.TODAY, ai=None):
-        self.call = LiveCall(data, retailer_id, call_id, today)
+    def __init__(
+        self,
+        data: Data,
+        retailer_id: str,
+        call_id: str,
+        today: date = settings.TODAY,
+        ai=None,
+        store: Store | None = None,
+    ):
+        """Without a `store`, nothing is remembered after the call."""
+        self.call = LiveCall(data, retailer_id, call_id, today, store)
         self._ai = ai or gemini.Gemini(instructions.for_shop(data, retailer_id, today), DECLARATIONS)
         self._toolbox = Toolbox(self.call)
         self._history: list[dict] = []
         self._reply = Reply()
+        self._store = store
+        self._answered = False
+        if store:
+            store.start_call(call_id, retailer_id, today, plan(data, retailer_id, today=today).to_save())
 
     def start(self) -> Reply:
         """The AI's greeting."""
-        return self.say(PICKED_UP)
+        return self._send(PICKED_UP)
 
     def say(self, words: str) -> Reply:
         """The AI's reply to the shopkeeper.
 
         If this raises AIUnavailable, nothing is lost: use `try_again`, or `say` something else.
         """
+        if self._store and not self._answered:
+            self._store.answered(self.call.call_id)
+            self._answered = True
+        return self._send(words)
+
+    def _send(self, words: str) -> Reply:
         self._toolbox.shopkeeper_spoke(words)
         self._history.append(gemini.said(words))
         self._reply = Reply()

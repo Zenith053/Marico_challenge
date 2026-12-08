@@ -1,7 +1,8 @@
 """Picks one product a shop has never bought but might like (decision 6).
 
 Only products from categories the shop already buys are considered, so a shop that sells
-only food is never offered hair gel.
+only food is never offered hair gel. A product he recently didn't take is left out. While he is
+trying one new product, we ask how it is selling instead of offering another.
 """
 
 from collections import Counter
@@ -45,6 +46,11 @@ def pick_new_product(data: Data, retailer_id: str) -> NewProduct | None:
     if unknown:
         raise ValueError(f"NEW_LAUNCHES has unknown SKUs: {', '.join(sorted(unknown))}")
 
+    memory = data.memory_of(retailer_id)
+    if memory.trial:
+        log.debug("%s: already trying %s", retailer_id, memory.trial)
+        return None
+
     shop = data.retailers[retailer_id]
     hinted = HINTED_PRODUCTS.get(shop.cross_sell_hint, set())
     bought_names = set()
@@ -77,6 +83,7 @@ def pick_new_product(data: Data, retailer_id: str) -> NewProduct | None:
         product
         for product in data.products.values()
         if product.name not in bought_names  # another size of what he buys isn't new
+        and product.sku not in memory.refused
         and product.category in monthly_spend
         and data.stock_for(retailer_id, product.sku) >= product.min_order_units
     ]

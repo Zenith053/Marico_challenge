@@ -68,6 +68,9 @@ class Purchase:
     previous_quantity: int
     monthly_average: int
     days_since: int
+    # What was on his shelf on a later date, from the database. None: only the order is known.
+    shelf_units: float | None = None
+    shelf_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,25 @@ class Scenario:
     pass_criteria: str
 
 
+@dataclass(frozen=True)
+class Callback:
+    day: date
+    at: time | None  # None: any time
+
+
+@dataclass(frozen=True)
+class Memory:
+    """What earlier calls tell us about a shop. Read from the database by `store`."""
+
+    last_call: date | None = None  # the last one he answered
+    said_no: date | None = None  # he didn't want to order on the last call
+    callback: Callback | None = None
+    on_hold: str | None = None  # why the AI shouldn't call until the team has acted
+    complaints: tuple[tuple[date, str], ...] = ()  # not yet solved by the team
+    trial: str | None = None  # SKU he ordered for the first time, so ask how it is selling
+    refused: frozenset[str] = frozenset()  # new products to leave out for now
+
+
 @dataclass
 class Data:
     retailers: dict[str, Retailer]
@@ -87,6 +109,10 @@ class Data:
     stock: dict[tuple[str, str], int]  # by (distributor ID, SKU)
     scenarios: list[Scenario]
     warnings: list[str] = field(default_factory=list)
+    memory: dict[str, Memory] = field(default_factory=dict)  # by retailer ID
+
+    def memory_of(self, retailer_id: str) -> Memory:
+        return self.memory.get(retailer_id, Memory())
 
     def stock_for(self, retailer_id: str, sku: str) -> int:
         """Units of a product available from this shop's own distributor."""
@@ -225,7 +251,7 @@ README_COUNTS = {
 }
 
 
-def load(path: Path = settings.DATA_FILE, today: date = settings.TODAY) -> Data:
+def load(path: Path = settings.DATA_FILE, today: date = settings.SNAPSHOT_DATE) -> Data:
     """Read and check the workbook. Raises DataError listing every serious problem."""
     log.info("Loading %s", path)
     workbook = openpyxl.load_workbook(path, data_only=True)

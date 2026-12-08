@@ -1,13 +1,19 @@
 """Settings for the sales brain. Change values here, not in the code."""
 
+import os
 from datetime import date
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_FILE = PROJECT_DIR / "Fw__IIIT_Hyderabad___Case_Study" / "Marico_Synthetic_Data.xlsx"
 
-# The stock snapshot is from this date, so all calculations treat it as today.
-TODAY = date(2026, 11, 20)
+# Everything that happened after the workbook was made: calls, orders, stock and notes.
+DATABASE = PROJECT_DIR / "marico.db"
+
+# The workbook is from this date, so all calculations treat it as today. To see how things look
+# on a later day, run a command with MARICO_TODAY=2026-11-25 in front of it.
+SNAPSHOT_DATE = date(2026, 11, 20)
+TODAY = date.fromisoformat(os.environ.get("MARICO_TODAY") or SNAPSHOT_DATE.isoformat())
 
 # Days between placing an order and the goods arriving. Our assumption.
 DELIVERY_DAYS = 2
@@ -48,6 +54,12 @@ REST_AFTER_ORDER = 0.25
 
 # A shop is overdue when it is this far past its usual gap between orders. Our assumption.
 OVERDUE_BUFFER = 0.20
+
+# After he says he doesn't want to order, wait this many days before calling again.
+DAYS_AFTER_NO = 3
+
+# Don't offer a new product again for this many calls after he didn't take it.
+CALLS_AFTER_REFUSAL = 3
 
 # The most calls in one day, for the 97 shops we can call.
 CALLS_PER_DAY = 20

@@ -6,11 +6,13 @@ happened and so what to say next. A mistake by the AI, such as an unknown SKU, g
 status too, so it never ends the call.
 """
 
-from datetime import date
+from datetime import date, time
 
 from sales_brain import logs, settings
 from sales_brain.data import Data, Product
 from sales_brain.products import UNITS, Match, alternative, pack_amount, search
+from sales_brain.shelf import estimate
+from sales_brain.store import Store
 from sales_brain.suggest import plan
 
 # Ways he may count single units. A box isn't here, because we aren't told what a box holds.
@@ -21,15 +23,21 @@ OUTCOMES = (
     "callback", "complaint", "human_request", "do_not_call", "wrong_number", "not_interested",
     "request", "market_news",
 )
+TRIAL_RESULTS = ("selling", "not_selling", "too_early")
 
 
 class LiveCall:
-    def __init__(self, data: Data, retailer_id: str, call_id: str, today: date = settings.TODAY):
+    def __init__(
+        self, data: Data, retailer_id: str, call_id: str, today: date = settings.TODAY, store: Store | None = None
+    ):
+        """Without a `store`, nothing is remembered after the call. With one, the call must
+        already be saved in it (`Store.start_call`)."""
         self.shop = data.retailers[retailer_id]
         if self.shop.do_not_call:
             raise ValueError(f"{retailer_id} has asked not to be called")
         self.call_id = call_id
         self._data = data
+        self._store = store
         self._today = today
         self._purchases = {p.sku: p for p in data.purchases[retailer_id]}
         self._left: dict[str, int] = {}  # what he has told us is left, by SKU
@@ -73,6 +81,8 @@ class LiveCall:
         if sku not in self._purchases:
             return self._done("update_shelf", {"status": "never_bought"}, **asked)
 
+        if self._store:
+            self._store.save_count(self.call_id, sku, int(units_left))
         self._left[sku] = int(units_left)
         result = plan(self._data, self.shop.id, self._left, self._today)
         sizes = [size for mention in result.lead + result.later for size in mention.sizes]
@@ -128,23 +138,51 @@ class LiveCall:
         """
         return self._done("confirm_order", self._confirm_order())
 
-    def note_outcome(self, kind: str, details: str, callback_time: str = "") -> dict:
-        """Record something for the team. `kind` is one of OUTCOMES.
+    def note_trial(self, sku: str, result: str) -> dict:
+        """Record how a product he tried is selling. `result` is one of TRIAL_RESULTS.
 
-        ok: say it is noted. ask_time: a callback needs a time, so ask what suits him.
+        ok: it is noted. never_bought: he hasn't tried this product.
         """
-        asked = {"kind": kind, "callback_time": callback_time}  # his own words stay out of the log
+        if result not in TRIAL_RESULTS:
+            answer = {"status": "unknown_result", "results": list(TRIAL_RESULTS)}
+        elif sku not in self._purchases:
+            answer = {"status": "never_bought" if sku in self._data.products else "unknown_product"}
+        else:
+            if self._store:
+                self._store.save_trial_result(self.call_id, sku, result)
+            answer = {"status": "ok"}
+        return self._done("note_trial", answer, sku=sku, result=result)
+
+    def note_outcome(self, kind: str, details: str, callback_day: str = "", callback_time: str = "") -> dict:
+        """Record something for the team. `kind` is one of OUTCOMES. The day looks like 2026-11-20
+        and the time like 17:00. An empty time means any time.
+
+        ok: say it is noted. ask_time: a callback needs a day, so ask when suits him.
+        check_time: the day or time is in the past or written wrongly.
+        """
+        day, at = callback_day.strip(), callback_time.strip()
+        asked = {"kind": kind, "callback_day": day, "callback_time": at}  # his words stay out of the log
         if kind not in OUTCOMES:
             return self._done("note_outcome", {"status": "unknown_kind", "kinds": list(OUTCOMES)}, **asked)
-        if kind == "callback" and not callback_time.strip():
+        if kind == "callback" and not day:
             return self._done("note_outcome", {"status": "ask_time"}, **asked)
+        try:
+            day = date.fromisoformat(day).isoformat() if day else None
+            at = f"{time.fromisoformat(at):%H:%M}" if at else None
+        except ValueError:
+            return self._done("note_outcome", {"status": "check_time"}, **asked)
+        if day and day < self._today.isoformat():
+            return self._done("note_outcome", {"status": "check_time", "today": self._today.isoformat()}, **asked)
         note = {
             "call_id": self.call_id,
             "retailer_id": self.shop.id,
             "kind": kind,
             "details": details.strip(),
-            "callback_time": callback_time.strip() or None,
+            "callback_day": day,
+            "callback_time": at,
         }
+        if self._store and note not in self.notes:
+            self._store.save_note(note)
         if kind in ("callback", "human_request"):  # a new time replaces the old one
             self.notes = [n for n in self.notes if n["kind"] != kind]
         if note not in self.notes:
@@ -163,12 +201,7 @@ class LiveCall:
             self._line(sku) | {"available_units": self._stock(sku)}
             for sku, units in self._order.items() if units > self._stock(sku)
         ]
-        if short:
-            self._read_back = None
-            return {"status": "stock_changed", "items": short}
-
-        self._confirmed_units = dict(self._order)
-        self.confirmed_order = {
+        order = {
             "order_id": f"ORD-{self.call_id}",
             "call_id": self.call_id,
             "order_date": self._today.isoformat(),
@@ -177,6 +210,19 @@ class LiveCall:
             **self._items(),
             "confirmation_status": "confirmed" if self._order else "cancelled",
         }
+        if self._store and not short:
+            left = {sku: self._left_before(sku) for sku in self._order}
+            # Checks the stock again while saving, in case another call takes it at this moment.
+            short = [
+                self._line(sku) | {"available_units": self._stock(sku)}
+                for sku in self._store.save_order(order, left)
+            ]
+        if short:
+            self._read_back = None
+            return {"status": "stock_changed", "items": short}
+
+        self._confirmed_units = dict(self._order)
+        self.confirmed_order = order
         return {"status": "ok" if self._order else "cancelled", "order": self.confirmed_order}
 
     def _items(self) -> dict:
@@ -244,7 +290,19 @@ class LiveCall:
         return sum(units * self._data.products[sku].price_inr for sku, units in self._order.items())
 
     def _stock(self, sku: str) -> int:
-        return self._data.stock_for(self.shop.id, sku)
+        if self._store is None:
+            return self._data.stock_for(self.shop.id, sku)
+        # What he has already confirmed on this call is out of stock, but it is his to change.
+        return self._store.stock(self.shop.distributor_id, sku) + self._confirmed_units.get(sku, 0)
+
+    def _left_before(self, sku: str) -> float:
+        """What is on his shelf as he orders: his own count if he gave one, or our estimate."""
+        if sku in self._left:
+            return self._left[sku]
+        bought = self._purchases.get(sku)
+        if bought is None or bought.monthly_average == 0:
+            return 0  # we don't know how fast it sells, but he wants more
+        return estimate(bought, today=self._today).units_left
 
     def _describe(self, product: Product) -> dict:
         bought = self._purchases.get(product.sku)

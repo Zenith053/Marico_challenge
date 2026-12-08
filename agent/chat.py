@@ -1,16 +1,19 @@
 """Chat with the AI in the terminal. You type as the shopkeeper.
 
-Run `python -m agent.chat R003`. Each reply uses Gemini requests, and the free plan limits those.
+Run `python -m agent.chat R003`. Orders and notes are saved, and `python -m sales_brain.store`
+shows them. Each reply uses Gemini requests, and the free plan limits those.
 """
 
 import json
+import sqlite3
 import sys
 from datetime import datetime
 
 from agent.conversation import Conversation, Reply, ToolUse
 from agent.gemini import AIUnavailable
 from sales_brain import logs
-from sales_brain.data import Data, DataError, load
+from sales_brain.data import DataError
+from sales_brain.store import open_store
 
 HANG_UP = "/end"
 # The parts of a tool's answer worth showing, and how to say them.
@@ -73,10 +76,11 @@ def _json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
-def _open(data: Data, shop_id: str) -> Conversation:
+def _open(shop_id: str) -> Conversation:
+    data, store = open_store()
     if shop_id not in data.retailers:
         raise ValueError(f"There is no shop {shop_id}")
-    return Conversation(data, shop_id, f"CHAT-{datetime.now():%Y%m%d-%H%M%S}")
+    return Conversation(data, shop_id, f"CHAT-{datetime.now():%Y%m%d-%H%M%S}", store=store)
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -90,8 +94,8 @@ def main(arguments: list[str] | None = None) -> int:
         pass  # not on Windows
     logs.start(live_mode=True)
     try:
-        talk = _open(load(), arguments[0].upper())
-    except (AIUnavailable, DataError, OSError, ValueError) as problem:
+        talk = _open(arguments[0].upper())
+    except (AIUnavailable, DataError, OSError, ValueError, sqlite3.Error) as problem:
         print(problem, file=sys.stderr)
         return 1
     chat(talk)

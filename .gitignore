@@ -6,6 +6,9 @@ logs/
 .env.*
 !.env.example
 
+# Calls and orders saved by the program
+marico.db*
+
 # Created automatically
 .venv/
 __pycache__/

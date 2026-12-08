@@ -1,0 +1,316 @@
+from datetime import date, time, timedelta
+
+import pytest
+
+from agent.conversation import Conversation
+from agent.gemini import Answer
+from agent.instructions import for_shop
+from sales_brain import settings, store as store_module
+from sales_brain.call_list import Reason, call_list, check_shop
+from sales_brain.cross_sell import pick_new_product
+from sales_brain.data import Callback, load
+from sales_brain.live_call import LiveCall
+from sales_brain.shelf import estimate
+from sales_brain.store import Store
+from sales_brain.suggest import plan
+
+DAY = settings.SNAPSHOT_DATE
+
+
+def later(days):
+    return DAY + timedelta(days=days)
+
+
+@pytest.fixture(scope="module")
+def workbook():
+    return load()
+
+
+@pytest.fixture
+def store(workbook):
+    store = Store(workbook)
+    yield store
+    store.close()
+
+
+class Calls:
+    """Makes calls without an AI."""
+
+    def __init__(self, workbook, store):
+        self.workbook, self.store, self.count = workbook, store, 0
+
+    def data(self, day=DAY):
+        return self.store.update(self.workbook, day)
+
+    def start(self, shop="R003", day=DAY, answered=True):
+        self.count += 1
+        call_id, data = f"call-{self.count}", self.data(day)
+        call = LiveCall(data, shop, call_id, day, self.store)
+        self.store.start_call(call_id, shop, day, plan(data, shop, today=day).to_save())
+        if answered:
+            self.store.answered(call_id)
+        return call
+
+    def order(self, shop="R003", day=DAY, **units):
+        call = self.start(shop, day)
+        change(call, **units)
+        return call
+
+
+def change(call, **units):
+    for sku, quantity in units.items():
+        while call.set_item(sku, quantity)["status"] == "check_quantity":
+            pass
+    call.read_order()
+    return call.confirm_order()["status"]
+
+
+@pytest.fixture
+def calls(workbook, store):
+    return Calls(workbook, store)
+
+
+def purchase(data, shop, sku):
+    return next(p for p in data.purchases[shop] if p.sku == sku)
+
+
+# Orders and stock
+
+def test_a_new_database_changes_nothing(workbook, calls):
+    data = calls.data()
+    assert (data.stock, data.purchases, data.retailers) == (workbook.stock, workbook.purchases, workbook.retailers)
+    assert data.memory == {}
+
+
+def test_an_order_reduces_stock_and_updates_the_history(workbook, calls):
+    calls.order(P001=10)
+    data, before = calls.data(later(1)), purchase(workbook, "R003", "P001")
+    assert data.stock_for("R003", "P001") == 124
+    now = purchase(data, "R003", "P001")
+    assert (now.last_quantity, now.previous_quantity, now.order_date, now.days_since) == (10, 6, DAY, 1)
+    assert now.monthly_average == before.monthly_average
+    assert workbook.stock_for("R003", "P001") == 134
+
+
+def test_it_is_all_still_there_after_a_restart(workbook, calls, store):
+    calls.order(P001=10)
+    store.close()
+    again = Store(workbook)
+    assert again.update(workbook).stock_for("R003", "P001") == 124
+    again.close()
+
+
+def test_what_was_left_before_the_order_is_added_to_the_shelf(calls):
+    call = calls.start()
+    call.update_shelf("P001", 5)
+    change(call, P001=10)
+    assert estimate(purchase(calls.data(), "R003", "P001"), today=DAY).units_left == 15
+
+
+def test_his_count_is_remembered_without_an_order(calls):
+    calls.start().update_shelf("P001", 50)
+    item = estimate(purchase(calls.data(later(3)), "R003", "P001"), today=later(3))
+    assert item.units_left == pytest.approx(50 - 3 * item.daily_sales)
+
+
+def test_changing_a_confirmed_order_corrects_the_stock(calls):
+    call = calls.order(P001=10, P019=4)
+    assert change(call, P001=15, P019=0) == "ok"
+    data = calls.data()
+    assert (data.stock_for("R003", "P001"), data.stock_for("R003", "P019")) == (119, 49)
+    assert change(call, P001=0) == "cancelled"
+    assert calls.data().stock_for("R003", "P001") == 134
+
+
+def test_he_can_still_change_an_order_that_took_all_the_stock(calls):
+    call = calls.order(P006=13)
+    assert calls.data().stock_for("R003", "P006") == 0
+    assert change(call, P006=12) == "ok"
+    assert calls.data().stock_for("R003", "P006") == 1
+
+
+def test_two_shops_cannot_buy_the_same_stock(workbook, calls):
+    other = next(s.id for s in workbook.retailers.values()
+                 if s.distributor_id == "D001" and s.id != "R003" and not s.do_not_call)
+    first, second = calls.start("R003"), calls.start(other)
+    for call in (first, second):
+        while call.set_item("P006", 10)["status"] == "check_quantity":
+            pass
+        call.read_order()
+    assert first.confirm_order()["status"] == "ok"
+    answer = second.confirm_order()
+    assert answer["status"] == "stock_changed" and answer["items"][0]["available_units"] == 3
+    assert second.confirmed_order is None
+    assert [order["retailer_id"] for order in calls.store.orders()] == ["R003"]
+
+
+def test_the_stock_is_checked_again_while_saving(calls, store):
+    """Another call takes the stock after our check but before we save."""
+    call = calls.start()
+    call.set_item("P006", 10)
+    call.set_item("P001", 5)
+    call.read_order()
+    save = store.save_order
+
+    def slow_save(order, left):
+        store._db.execute("UPDATE stock SET units = 2 WHERE distributor_id = 'D001' AND sku = 'P006'")
+        return save(order, left)
+
+    call._store = type("Slow", (), {"save_order": staticmethod(slow_save), "stock": store.stock})()
+    assert call.confirm_order()["status"] == "stock_changed"
+    assert call.confirmed_order is None and store.orders() == []
+    assert store.stock("D001", "P001") == 134  # nothing is half saved
+
+
+# Call list
+
+def test_do_not_call_is_remembered(calls):
+    calls.start().note_outcome("do_not_call", "Doesn't want calls")
+    data = calls.data(later(60))
+    assert data.retailers["R003"].do_not_call
+    assert check_shop(data, "R003", later(60)) is None
+    with pytest.raises(ValueError):
+        LiveCall(data, "R003", "again")
+
+
+def test_a_callback_goes_first_at_the_time_he_chose(calls):
+    assert "R003" not in [c.shop.id for c in call_list(calls.data()).today]  # 38th on the list
+    calls.start().note_outcome("callback", "Busy", later(1).isoformat(), "11:30")
+    assert check_shop(calls.data(), "R003") is None  # not before the day he chose
+    data = calls.data(later(1))
+    assert data.memory_of("R003").callback == Callback(later(1), time(11, 30))
+    call = next(c for c in call_list(data, later(1)).today if c.shop.id == "R003")
+    assert Reason.CALLBACK in call.reasons and call.start == time(11, 30)
+
+
+def test_a_callback_later_the_same_day_is_allowed(calls):
+    calls.start().note_outcome("callback", "Busy", DAY.isoformat(), "17:00")
+    assert check_shop(calls.data(), "R003").callback_at == time(17)
+
+
+def test_a_missed_callback_stays_on_the_list_until_he_answers(calls):
+    calls.start().note_outcome("callback", "Busy", later(1).isoformat(), "11:30")
+    calls.start(day=later(1), answered=False)
+    call = check_shop(calls.data(later(2)), "R003", later(2))
+    assert call.is_callback and call.callback_at is None
+    calls.start(day=later(2))
+    assert calls.data(later(2)).memory_of("R003").callback is None
+
+
+def test_we_wait_three_days_after_a_no(calls):
+    assert check_shop(calls.data(), "R003")
+    calls.start().note_outcome("not_interested", "Has enough")
+    due = [check_shop(calls.data(later(n)), "R003", later(n)) is not None for n in range(5)]
+    assert due == [False, False, False, True, True]
+
+
+def test_a_shop_is_not_called_twice_in_a_day(calls):
+    calls.start()
+    assert check_shop(calls.data(), "R003") is None
+    assert check_shop(calls.data(later(1)), "R003", later(1))
+
+
+@pytest.mark.parametrize("kind", ["wrong_number", "human_request"])
+def test_the_team_must_act_before_the_ai_calls_again(calls, store, kind):
+    calls.start().note_outcome(kind, "Details")
+    assert check_shop(calls.data(later(9)), "R003", later(9)) is None
+    assert store.mark_done(store.follow_ups()[0]["id"])
+    assert check_shop(calls.data(later(9)), "R003", later(9))
+
+
+# New products
+
+def test_a_refused_new_product_is_left_out_for_three_calls(calls):
+    offered = []
+    for n in range(5):
+        day = later(n * 10)
+        offered.append(pick_new_product(calls.data(day), "R003").product.sku)
+        calls.order(day=day, P001=5)
+    assert offered[0] == "P013"
+    assert len(set(offered[:4])) == 4  # a different one each time
+    assert offered[4] == "P013"
+
+
+def test_a_new_product_is_not_refused_if_nothing_was_ordered(calls):
+    calls.start().note_outcome("not_interested", "Has enough")
+    assert pick_new_product(calls.data(later(5)), "R003").product.sku == "P013"
+
+
+def test_a_trial_is_asked_about_and_then_settled(calls):
+    calls.order(P001=5, P013=3)
+    data = calls.data(later(10))
+    assert data.memory_of("R003").trial == "P013"
+    assert pick_new_product(data, "R003") is None
+    assert "## Trying now\n- Livon Serum 50 ml (P013)" in for_shop(data, "R003", later(10))
+
+    assert calls.start(day=later(10)).note_trial("P013", "too_early")["status"] == "ok"
+    assert calls.data(later(20)).memory_of("R003").trial == "P013"
+
+    calls.start(day=later(20)).note_trial("P013", "not_selling")
+    data = calls.data(later(60))
+    assert data.memory_of("R003").trial is None
+    result = plan(data, "R003", today=later(60))
+    assert "P013" not in [sku for sku, _, _ in result.to_save()]
+
+
+def test_a_product_ordered_twice_becomes_regular(calls):
+    calls.order(P013=3)
+    calls.order(day=later(15), P013=4)
+    data = calls.data(later(15))
+    now = purchase(data, "R003", "P013")
+    assert now.monthly_average == 6  # 3 sold in 15 days
+    assert data.memory_of("R003").trial is None
+    late = later(60)
+    assert "P013" in [sku for sku, _, _ in plan(calls.data(late), "R003", today=late).to_save()]
+
+
+def test_note_trial_needs_a_product_he_has_bought(calls):
+    call = calls.start()
+    assert call.note_trial("P013", "selling")["status"] == "never_bought"
+    assert call.note_trial("P999", "selling")["status"] == "unknown_product"
+    assert call.note_trial("P001", "great")["status"] == "unknown_result"
+
+
+# What the AI is told
+
+def test_the_ai_is_told_about_an_open_complaint(calls, store):
+    assert "From earlier calls" not in for_shop(calls.data(), "R003")
+    calls.start().note_outcome("complaint", "Ordered 12 Parachute, received 6")
+    text = for_shop(calls.data(later(4)), "R003", later(4))
+    assert "Complaint on 20 November, still with the team: Ordered 12 Parachute, received 6." in text
+    store.mark_done(store.follow_ups()[0]["id"])
+    assert "Complaint on" not in for_shop(calls.data(later(4)), "R003", later(4))
+
+
+def test_the_ai_is_told_he_asked_for_the_call(calls):
+    calls.start().note_outcome("callback", "Busy", later(1).isoformat())
+    assert "They asked for this call" in for_shop(calls.data(later(1)), "R003", later(1))
+
+
+def test_a_conversation_is_saved(workbook, store):
+    class AI:
+        def answer(self, history):
+            return Answer("Namaste", [], [])
+
+    talk = Conversation(store.update(workbook), "R003", "talk", ai=AI(), store=store)
+    talk.start()
+    assert store.update(workbook).memory_of("R003").last_call is None  # nobody has spoken yet
+    talk.say("haan bolo")
+    assert store.update(workbook).memory_of("R003").last_call == DAY
+
+
+# Command line
+
+def test_command_line(calls, capsys):
+    calls.order(P001=10).note_outcome("complaint", "Came short")
+    calls.start("R004").note_outcome("not_interested", "No")
+    assert store_module.main([]) == 0
+    shown = capsys.readouterr().out
+    assert "R003 Friends Provisions: ₹1,760 confirmed, P001 x 10" in shown
+    assert "Open follow-ups: 1\n  1. 2026-11-20 R003 Friends Provisions: complaint, Came short" in shown
+    assert store_module.main(["done", "1"]) == 0
+    assert store_module.main(["done", "1"]) == 1
+    assert store_module.main(["what"]) == 2
+    calls.store.close()
+    assert store_module.main(["reset"]) == 0
+    assert not settings.DATABASE.exists()
