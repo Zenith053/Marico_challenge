@@ -122,7 +122,8 @@ def test_he_decides_unless_the_product_may_be_low(plans):
 def test_a_first_order_fits_the_shop(data, plans):
     first = plans["R003"].first_orders
     assert first["P020"] == 5  # what shops of his size sell in 12 days, though his fair share is 51
-    assert first["P007"] == 1  # Rs 820 each, and his typical order is Rs 4,813
+    assert first["P003"] == 6
+    assert first["P007"] == 2  # shops of his size sell 5, but that is Rs 4,100 and his typical order is Rs 4,813
     assert first["P008"] == 1  # his fair share
     assert "P012" not in first and "P001" not in first  # out of stock, and not new to him
     assert plans["R003"].trial_units == first["P013"] == 5

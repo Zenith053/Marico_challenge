@@ -202,7 +202,7 @@ def plan(
 
 def _first_orders(data: Data, shop: Retailer, shares: dict[str, int]) -> dict[str, int]:
     """How many to take of each product he has never bought: what shops of his size sell between
-    two of his orders, up to his fair share and a small part of his typical order. His fair share
+    two of his orders, up to his fair share and half of his typical order. His fair share
     alone would be far too much, because it only says what other shops don't need."""
     his = {p.sku for p in data.purchases[shop.id]}
     sales: dict[str, list[int]] = {}

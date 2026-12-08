@@ -49,9 +49,10 @@ UNUSUAL_TIMES = 3
 # his size sells it yet, such as a new launch. Our assumption.
 TRIAL_UNITS = 3
 
-# A product he has never bought shouldn't cost more than this much of his typical order, unless one
-# piece already does. Our assumption.
-FIRST_ORDER_VALUE = 0.25
+# A first order of one product is never worth more than this much of his typical order, unless one
+# piece already is. It only stops extreme cases: in Marico's data, about 9 in 10 orders of a single
+# product are worth less than this or close to it.
+FIRST_ORDER_VALUE = 0.5
 
 # Call a shop when its low products are worth this much of its typical order. A lower number
 # means calling earlier, with fewer empty shelves but more deliveries.
