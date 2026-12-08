@@ -27,6 +27,17 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 
 The AI is Gemini 3.5 Flash-Lite. Its key goes in `.env` as `GEMINI_API_KEY`, which git ignores. The free plan allows 15 requests a minute for this model, and only 20 a day for Gemini 4 Hydrogen. The model is set in `agent/gemini.py`.
 
+## Voice build steps
+
+| Step | What we build | How to check it | Status |
+|---|---|---|---|
+| 1. Call page | Today's shops, the conversation and the live order | `python -m agent.web`, then open http://127.0.0.1:8000 | **Done** |
+| 2. Speak and listen | Talk to the agent instead of typing | Place an order by voice | **Next** |
+| 3. Phone behaviour | Interruptions, silence and unclear speech | Interrupt the agent and it stops talking | |
+| 4. Real AI by voice | The same page with Gemini | `python -m agent.web --gemini` | |
+
+The page uses a practice AI by default. It follows fixed rules, sends nothing to Google and understands only simple orders. Its calls are saved in the database like any others.
+
 ### The database
 
 `marico.db` holds everything that happened after the workbook: calls, orders, stock, shelf counts, callbacks and complaints. Git ignores it, and the workbook never changes.

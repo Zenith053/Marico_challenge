@@ -97,11 +97,11 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     return Call(shop, tuple(reasons), low, low_value, days_since_order, at)
 
 
-def call_list(data: Data, today: date = settings.TODAY) -> CallList:
+def call_list(data: Data, today: date = settings.TODAY, limit: int = settings.CALLS_PER_DAY) -> CallList:
     """Pick callbacks and the shops with the most sales at risk, then put them in their slots."""
     due = [call for shop_id in data.retailers if (call := check_shop(data, shop_id, today))]
     due.sort(key=lambda call: (not call.is_callback, -call.sales_at_risk_inr, -call.days_since_order, call.shop.id))
-    chosen, waiting = due[: settings.CALLS_PER_DAY], due[settings.CALLS_PER_DAY :]
+    chosen, waiting = due[:limit], due[limit:]
     chosen.sort(key=_slot)  # keeps the order within each slot
     log.info("%s: %d shops due, calling %d", today, len(due), len(chosen))
     log.debug("Calling %s", [call.shop.id for call in chosen])

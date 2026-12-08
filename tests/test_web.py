@@ -1,0 +1,174 @@
+"""The call page with the practice AI. Nothing is sent to Gemini."""
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from agent import gemini, web
+from sales_brain import settings
+from sales_brain.data import load
+from sales_brain.store import Store
+
+ORIGIN = {"origin": "http://testserver"}
+
+
+@pytest.fixture(scope="module")
+def workbook():
+    return load()
+
+
+@pytest.fixture(autouse=True)
+def no_gemini(monkeypatch):
+    def refuse(*_, **__):
+        raise AssertionError("A test tried to reach Gemini")
+
+    monkeypatch.setattr("agent.gemini.genai.Client", refuse)
+
+
+@pytest.fixture
+def page(workbook):
+    with TestClient(web.create_app(workbook)) as client:
+        yield client
+
+
+class Phone:
+    def __init__(self, socket):
+        self.socket = socket
+        self.tools = []
+
+    def hear(self):
+        """Wait for the AI to speak, collecting the tools it used on the way."""
+        self.tools = []
+        while (news := self.socket.receive_json())["type"] != "ai":
+            if news["type"] == "tool":
+                self.tools.append(news)
+            else:
+                assert news["type"] == "started", news
+        return news["text"]
+
+    def say(self, text):
+        self.socket.send_json({"type": "say", "text": text})
+        return self.hear()
+
+    def hang_up(self):
+        self.socket.send_json({"type": "hang_up"})
+        while (news := self.socket.receive_json())["type"] != "ended":
+            pass
+        return news
+
+
+def dial(page, shop="R003"):
+    return page.websocket_connect(f"/api/call/{shop}", headers=ORIGIN)
+
+
+def row(page, shop):
+    return next((r for r in page.get("/api/shops").json()["today"] if r["id"] == shop), None)
+
+
+def test_the_page_opens_with_todays_calls(page):
+    assert "Today's calls" in page.get("/").text
+    shops = page.get("/api/shops").json()
+    assert shops["ai"] == "practice" and shops["day"] == "20 Nov 2026"
+    assert len(shops["today"]) == settings.CALLS_PER_DAY
+    assert {r["state"] for r in shops["today"]} == {"waiting"}
+    assert len(shops["all"]) == 97 and "R001" not in [s["id"] for s in shops["all"]]
+
+
+def test_the_order_updates_live_until_it_is_confirmed(page, workbook):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        assert "Friends Provisions" in phone.hear()
+        assert row(page, "R003")["state"] == "calling"
+        phone.say("haan bolo")
+        phone.say("Parachute 500 ml 10 aur Saffola Honey 4")
+        assert [t["order"]["total_inr"] for t in phone.tools] == [1760, 2480]
+        assert phone.tools[-1]["order"]["status"] == "taking"
+        phone.say("Saffola Honey 6")
+        assert phone.tools[-1]["order"]["total_inr"] == 2840
+        assert "2,840" in phone.say("bas")
+        phone.say("haan")
+        assert phone.tools[-1]["order"]["status"] == "confirmed"
+        ended = phone.hang_up()
+    assert ended["order"]["total_inr"] == 2840
+    assert row(page, "R003") | {"note": ""} == row(page, "R003") | {"state": "ordered", "note": ""}
+    assert row(page, "R003")["note"] == "Ordered ₹2,840"
+    assert Store(workbook).stock("D001", "P001") == 124
+
+
+def test_a_no_at_the_end_places_nothing(page, workbook):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        phone.say("Parachute 500 ml 10")
+        phone.say("bas")
+        phone.say("nahi")
+        assert phone.hang_up()["order"] is None
+    assert Store(workbook).stock("D001", "P001") == 134
+    assert row(page, "R003")["note"] == "No order"
+
+
+def test_boxes_and_unclear_sizes_are_asked_about(page):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert "Kaunsa" in phone.say("Parachute Coconut Oil 5")
+        assert "kitne piece" in phone.say("Parachute 500 ml 2 box")
+        assert "10 piece" in phone.say("10")
+        phone.hang_up()
+
+
+def test_calls_that_cannot_be_made(page):
+    with dial(page, "R001") as socket:
+        assert "asked not to be called" in socket.receive_json()["text"]
+    with dial(page, "R999") as socket:
+        assert socket.receive_json() == {"type": "refused", "text": "There is no shop R999"}
+    with dial(page) as first:
+        Phone(first).hear()
+        with dial(page) as second:
+            assert "already on a call" in second.receive_json()["text"]
+
+
+def test_closing_the_page_ends_the_call(page):
+    with dial(page) as socket:
+        Phone(socket).hear()
+    with dial(page) as socket:
+        assert Phone(socket).hear()
+
+
+@pytest.mark.parametrize("headers", [{}, {"origin": "http://evil.example"}])
+def test_other_websites_cannot_start_a_call(page, headers):
+    with pytest.raises(WebSocketDisconnect):
+        with page.websocket_connect("/api/call/R003", headers=headers) as socket:
+            socket.receive_json()
+
+
+def test_a_failed_reply_can_be_tried_again(page, monkeypatch):
+    answer, failed = web.PracticeAI.answer, []
+
+    def fail_once(self, history):
+        if not failed:
+            failed.append(True)
+            raise gemini.AIUnavailable("Gemini didn't answer")
+        return answer(self, history)
+
+    monkeypatch.setattr(web.PracticeAI, "answer", fail_once)
+    with dial(page) as socket:
+        assert socket.receive_json()["type"] == "started"
+        assert socket.receive_json() == {"type": "problem", "text": "Gemini didn't answer"}
+        socket.send_json({"type": "try_again"})
+        assert "Namaste" in Phone(socket).hear()
+
+
+def test_after_hanging_up_the_ai_cannot_change_the_order(workbook):
+    from agent.conversation import CallEnded, Conversation
+    from agent.gemini import Answer, ToolRequest
+
+    class Slow:
+        def answer(self, history):
+            talk.hang_up()
+            return Answer("", [ToolRequest("1", "set_item", {"sku": "P001", "quantity": 5, "unit": "piece"})], [])
+
+    talk = Conversation(workbook, "R003", "test", ai=Slow())
+    with pytest.raises(CallEnded):
+        talk.say("Parachute 5")
+    assert talk.call.current_order()["status"] == "empty"

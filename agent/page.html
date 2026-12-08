@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marico calls</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f4f5f3, #151816); --card: light-dark(#fff, #1e2320);
+    --line: light-dark(#dde1dc, #343b36); --text: light-dark(#1b211d, #e8ece9);
+    --soft: light-dark(#5c665f, #a0aaa3); --main: light-dark(#0b6b43, #4cc38a);
+    --on-main: light-dark(#fff, #0c1a12); --tint: light-dark(#e5f2eb, #1f3a2c);
+    --warn: light-dark(#8a5200, #f0b35a); --warn-tint: light-dark(#fdf0dc, #3b2d15);
+    --stop: light-dark(#b3261e, #ff8a80);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--page);
+    color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
+    border-bottom: 1px solid var(--line); }
+  h1 { font-size: 17px; margin: 0; }
+  h2 { font-size: 14px; margin: 0; }
+  .soft { color: var(--soft); font-size: 13px; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr) 350px; gap: 14px; padding: 14px 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; display: flex;
+    flex-direction: column; min-height: 0; overflow: hidden; }
+  .top { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between;
+    align-items: center; gap: 10px; min-height: 56px; }
+  .scroll { flex: 1; overflow-y: auto; min-height: 0; }
+  button, select, input { font: inherit; color: inherit; }
+  button { border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  button.main { background: var(--main); border-color: var(--main); color: var(--on-main); }
+  button.stop { color: var(--stop); border-color: currentColor; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--main); outline-offset: 1px; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--page); color: var(--soft); white-space: nowrap; }
+  .badge.good { background: var(--tint); color: var(--main); }
+  .badge.wait { background: var(--warn-tint); color: var(--warn); }
+
+  #shops { list-style: none; margin: 0; padding: 0; }
+  #shops li { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  #shops li > div { flex: 1; min-width: 0; }
+  #shops li.calling { background: var(--tint); }
+  #shops li.ordered .note, #shops li.calling .note { color: var(--main); font-weight: 600; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .other { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+  .other select { flex: 1; min-width: 0; padding: 6px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); }
+
+  #talk { padding: 14px; display: flex; flex-direction: column; gap: 9px; }
+  #talk p { margin: 0; max-width: 80%; padding: 8px 12px; border-radius: 12px; overflow-wrap: anywhere; }
+  #talk .ai { background: var(--tint); align-self: flex-start; border-bottom-left-radius: 3px; }
+  #talk .you { background: var(--page); border: 1px solid var(--line); align-self: flex-end; border-bottom-right-radius: 3px; }
+  #talk .tool { max-width: 100%; padding: 0 4px; font: 12px/1.4 ui-monospace, monospace; color: var(--soft); }
+  #talk .info { max-width: 100%; align-self: center; color: var(--soft); font-size: 13px; text-align: center; }
+  form { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); }
+  form input { flex: 1; min-width: 0; padding: 8px 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--page); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; font-weight: 500; color: var(--soft); }
+  th, td { padding: 8px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr.new td { animation: flash 1.6s ease-out; }
+  @keyframes flash { from { background: var(--warn-tint); } }
+  @media (prefers-reduced-motion: reduce) { tr.new td { animation: none; } }
+  .empty { padding: 26px 14px; text-align: center; color: var(--soft); }
+  .total { display: flex; justify-content: space-between; padding: 12px 14px; font-size: 18px; font-weight: 650; border-top: 1px solid var(--line); }
+  #notes { padding: 0 14px 12px; }
+  #notes h2 { padding: 12px 0 4px; }
+  #notes p { margin: 4px 0; }
+  @media (max-width: 1000px) {
+    body { height: auto; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    section { max-height: 75vh; }
+    #calls { order: 1; max-height: 45vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Marico calls</h1>
+  <span class="soft" id="day"></span>
+  <span class="badge" id="ai"></span>
+</header>
+<main>
+  <section id="calls" aria-label="Shops to call">
+    <div class="top"><h2>Today's calls</h2><span class="soft" id="count"></span></div>
+    <div class="scroll"><ul id="shops"></ul></div>
+    <div class="other">
+      <select id="other" aria-label="Any other shop"></select>
+      <button id="callOther">Call</button>
+    </div>
+  </section>
+
+  <section aria-label="Conversation">
+    <div class="top">
+      <div><h2 id="who">No call yet</h2><span class="soft" id="where">Choose a shop and press Call</span></div>
+      <button class="stop" id="hangUp" hidden>Hang up</button>
+    </div>
+    <div class="scroll" id="talkBox"><div id="talk" aria-live="polite"></div></div>
+    <form id="say">
+      <input id="words" autocomplete="off" maxlength="1000" placeholder="Type as the shopkeeper" aria-label="What the shopkeeper says" disabled>
+      <button class="main" id="send" disabled>Send</button>
+    </form>
+  </section>
+
+  <section aria-label="Live order">
+    <div class="top"><div><h2>Live order</h2><span class="soft" id="orderId"></span></div><span class="badge" id="status"></span></div>
+    <div class="scroll">
+      <table id="table" hidden>
+        <thead><tr><th>Product</th><th class="number">Pieces</th><th class="number">Value</th></tr></thead>
+        <tbody id="items"></tbody>
+      </table>
+      <div class="empty" id="empty">Nothing ordered yet</div>
+      <div id="notes"></div>
+    </div>
+    <div class="total"><span>Total</span><span id="total">₹0</span></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const rupees = n => "₹" + n.toLocaleString("en-IN");
+const STATUS = {
+  empty: ["", ""], taking: ["Not confirmed yet", "wait"], confirmed: ["Confirmed", "good"],
+  changed: ["Changed, needs a new yes", "wait"], lost: ["Not placed", "wait"],
+};
+const KINDS = {
+  callback: "Call back", complaint: "Complaint", human_request: "Wants a person", do_not_call: "Don't call again",
+  wrong_number: "Wrong number", not_interested: "No order today", request: "Request", market_news: "Market news",
+};
+let socket = null, units = {}, order = null;
+
+// Text from the shop or the AI is only ever added as text, never as HTML.
+function add(parent, tag, text = "", className = "") {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  parent.append(element);
+  return element;
+}
+
+async function showShops() {
+  let list;
+  try {
+    const answer = await fetch("/api/shops");
+    if (!answer.ok) throw new Error();
+    list = await answer.json();
+  } catch {
+    $("count").textContent = "Not connected";
+    return;
+  }
+  $("day").textContent = list.day;
+  $("ai").textContent = list.ai === "gemini" ? "Gemini" : "Practice AI, nothing is sent to Google";
+  const finished = list.today.filter(s => s.state === "ordered" || s.state === "done").length;
+  $("count").textContent = `${finished} of ${list.today.length} done`;
+
+  const focused = document.activeElement?.dataset?.shop;
+  $("shops").replaceChildren();
+  for (const shop of list.today) {
+    const row = add($("shops"), "li", "", shop.state);
+    const text = add(row, "div");
+    add(text, "div", shop.name, "name");
+    add(text, "div", `${shop.city}, ${shop.language}`, "soft");
+    add(text, "div", shop.state === "calling" ? "On a call now" : shop.note, "soft note");
+    if (shop.state === "waiting") {
+      const button = add(row, "button", "Call");
+      button.dataset.shop = shop.id;
+      button.setAttribute("aria-label", `Call ${shop.name}`);
+      button.disabled = socket !== null;
+      button.onclick = () => call(shop.id);
+      if (shop.id === focused) button.focus();
+    }
+  }
+  if (!$("other").options.length || $("other").options.length !== list.all.length) {
+    const chosen = $("other").value || "R003";
+    $("other").replaceChildren(...list.all.map(s => new Option(`${s.id} ${s.name}, ${s.city}`, s.id)));
+    if (list.all.some(s => s.id === chosen)) $("other").value = chosen;
+  }
+  $("callOther").disabled = socket !== null;
+}
+
+function showOrder(next) {
+  order = next;
+  $("items").replaceChildren();
+  for (const item of next.items) {
+    const row = add($("items"), "tr", "", units[item.sku] === item.units ? "" : "new");
+    const product = add(row, "td");
+    add(product, "div", item.product);
+    add(product, "div", `${item.pack_size}, ${rupees(item.price_inr)} each`, "soft");
+    add(row, "td", item.units, "number");
+    add(row, "td", rupees(item.value_inr), "number");
+  }
+  units = Object.fromEntries(next.items.map(item => [item.sku, item.units]));
+  $("table").hidden = !next.items.length;
+  $("empty").hidden = next.items.length > 0;
+  $("total").textContent = rupees(next.total_inr);
+  const [text, look] = STATUS[next.status];
+  $("status").textContent = text;
+  $("status").className = `badge ${look}`;
+  $("status").hidden = !text;
+}
+
+function showNotes(notes) {
+  $("notes").replaceChildren();
+  if (notes.length) add($("notes"), "h2", "Notes for the team");
+  for (const note of notes) {
+    const when = note.callback_day ? ` (${note.callback_day} ${note.callback_time ?? "any time"})` : "";
+    add($("notes"), "p", `${KINDS[note.kind]}: ${note.details}${when}`);
+  }
+}
+
+function line(text, className) {
+  $("waiting")?.remove();
+  const added = add($("talk"), "p", text, className);
+  $("talkBox").scrollTop = $("talkBox").scrollHeight;
+  return added;
+}
+
+function wait() {  // until the AI replies
+  $("words").disabled = $("send").disabled = true;
+  line("...", "ai").id = "waiting";
+}
+
+function listen() {
+  $("words").disabled = $("send").disabled = false;
+  $("words").focus();
+}
+
+function call(shopId) {
+  if (socket) return;
+  $("talk").replaceChildren();
+  $("orderId").textContent = "";
+  units = {};
+  showOrder({ status: "empty", items: [], total_inr: 0 });
+  showNotes([]);
+  const mine = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/call/${shopId}`);
+  let finished = false;
+  mine.onmessage = event => {
+    const news = JSON.parse(event.data);
+    if (news.type === "started") {
+      $("who").textContent = news.shop.name;
+      $("where").textContent = `On a call, ${news.shop.city}, ${news.shop.language}`;
+      $("hangUp").hidden = false;
+      wait();
+      showShops();
+    } else if (news.type === "tool") {
+      line(news.text, "tool");
+      line("...", "ai").id = "waiting";
+      showOrder(news.order);
+      showNotes(news.notes);
+    } else if (news.type === "ai") {
+      line(news.text, "ai");
+      listen();
+    } else if (news.type === "problem") {
+      const row = line(`${news.text}. `, "info");
+      add(row, "button", "Try again").onclick = () => {
+        row.remove();
+        wait();
+        mine.send(JSON.stringify({ type: "try_again" }));
+      };
+    } else if (news.type === "refused") {
+      finished = true;
+      $("who").textContent = "Call not made";
+      $("where").textContent = news.text;
+    } else if (news.type === "ended") {
+      finished = true;
+      showNotes(news.notes);
+      if (news.order) {
+        const placed = news.order.confirmation_status === "confirmed";
+        showOrder({ ...news.order, status: placed ? "confirmed" : "empty" });
+        $("orderId").textContent = placed ? news.order.order_id : "Order cancelled";
+      } else if (order.items.length) {
+        showOrder({ ...order, status: "lost" });
+      }
+      line("Call ended", "info");
+      $("where").textContent = "Call ended";
+    }
+  };
+  mine.onclose = () => {
+    if (!finished) {
+      line("The connection was lost", "info");
+      $("where").textContent = "Call ended";
+    }
+    socket = null;
+    $("hangUp").hidden = true;
+    $("words").disabled = $("send").disabled = true;
+    $("words").value = "";
+    showShops();
+  };
+}
+
+$("say").onsubmit = event => {
+  event.preventDefault();
+  const words = $("words").value.trim();
+  if (!words || !socket || $("words").disabled) return;
+  $("words").value = "";
+  line(words, "you");
+  wait();
+  socket.send(JSON.stringify({ type: "say", text: words }));
+};
+$("hangUp").onclick = () => socket?.send(JSON.stringify({ type: "hang_up" }));
+$("callOther").onclick = () => call($("other").value);
+showOrder({ status: "empty", items: [], total_inr: 0 });
+showShops();
+setInterval(showShops, 4000);
+</script>
+</body>
+</html>

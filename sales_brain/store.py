@@ -69,7 +69,8 @@ ON_HOLD = {
 class Store:
     def __init__(self, data: Data, path: Path | None = None):
         """Open the database, creating it from the workbook's stock the first time."""
-        self._db = sqlite3.connect(path or settings.DATABASE, isolation_level=None)
+        # The call page may use one connection from several threads, but only one at a time.
+        self._db = sqlite3.connect(path or settings.DATABASE, isolation_level=None, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(TABLES)
@@ -319,6 +320,15 @@ class Store:
             for sku in ordered:
                 not_taken.pop(sku, None)
         return not_taken
+
+    def calls_on(self, day: date) -> list[sqlite3.Row]:
+        """Each call made that day, with its order and the kinds of notes taken, oldest first."""
+        return self._db.execute(
+            """SELECT c.*, o.status, o.total_inr, (
+                   SELECT group_concat(kind) FROM follow_ups f WHERE f.call_id = c.call_id) AS notes
+               FROM calls c LEFT JOIN orders o USING (call_id) WHERE c.day = ? ORDER BY c.number""",
+            (day.isoformat(),),
+        ).fetchall()
 
     def orders(self) -> list[sqlite3.Row]:
         return self._db.execute(

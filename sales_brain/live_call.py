@@ -189,6 +189,19 @@ class LiveCall:
             self.notes.append(note)
         return self._done("note_outcome", {"status": "ok", "kind": kind}, **asked)
 
+    def current_order(self) -> dict:
+        """The order as it is now, to show on a screen. Unlike read_order, this changes nothing.
+
+        empty, taking (not confirmed yet), confirmed, or changed (since he confirmed).
+        """
+        if self.confirmed_order:
+            status = "confirmed" if self._order == self._confirmed_units else "changed"
+        else:
+            status = "taking" if self._order else "empty"
+        if status == "confirmed" and not self._order:
+            status = "empty"  # he cancelled it
+        return {"status": status} | self._items()
+
     def _confirm_order(self) -> dict:
         if self.confirmed_order and self._order == self._confirmed_units:
             return {"status": "already_confirmed", "order": self.confirmed_order}
