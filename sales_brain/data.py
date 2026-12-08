@@ -99,6 +99,7 @@ class Memory:
     complaints: tuple[tuple[date, str], ...] = ()  # not yet solved by the team
     trial: str | None = None  # SKU he ordered for the first time, so ask how it is selling
     refused: frozenset[str] = frozenset()  # new products to leave out for now
+    not_taken: dict[str, date] = field(default_factory=dict)  # low, but left out of his order that day
 
 
 @dataclass

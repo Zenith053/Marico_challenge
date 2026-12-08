@@ -69,8 +69,14 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     ):
         return None
 
+    # If he left a product out of his order, don't call about it again before his next usual order.
+    left_out = {
+        sku for sku, day in memory.not_taken.items() if (today - day).days < shop.order_every_days
+    }
     values = {}
     for item in shelf(data, retailer_id, today=today):
+        if item.sku in left_out:
+            continue
         if item.label is Label.LIKELY_LOW and data.stock_for(retailer_id, item.sku) > 0:
             bought = purchases[item.sku]
             usual = (bought.last_quantity + bought.previous_quantity) / 2

@@ -210,6 +210,16 @@ def test_a_shop_is_not_called_twice_in_a_day(calls):
     assert check_shop(calls.data(later(1)), "R003", later(1))
 
 
+def test_products_he_left_out_do_not_bring_the_call_forward(calls):
+    calls.order(P001=11, P010=10)  # Saffola Oats 500 g (P009) was low too, but he left it out
+    assert calls.data().memory_of("R003").not_taken["P009"] == DAY
+    assert check_shop(calls.data(later(3)), "R003", later(3)) is None
+    usual_gap = later(12)
+    assert "P009" in [p.sku for p in check_shop(calls.data(usual_gap), "R003", usual_gap).low]
+    calls.order(day=usual_gap, P009=8)
+    assert "P009" not in calls.data(usual_gap).memory_of("R003").not_taken
+
+
 @pytest.mark.parametrize("kind", ["wrong_number", "human_request"])
 def test_the_team_must_act_before_the_ai_calls_again(calls, store, kind):
     calls.start().note_outcome(kind, "Details")

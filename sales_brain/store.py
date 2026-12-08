@@ -276,6 +276,7 @@ class Store:
                 complaints=tuple(complaints[shop]),
                 trial=trials.get(shop),
                 refused=self._refused(calls[shop][-settings.CALLS_AFTER_REFUSAL :]),
+                not_taken=self._not_taken(calls[shop]),
             )
         return memory
 
@@ -301,6 +302,23 @@ class Store:
                     )
                 }
         return frozenset(refused)
+
+    def _not_taken(self, calls: list[sqlite3.Row]) -> dict[str, date]:
+        """Products we planned to bring up on an order call that he left out, until he orders them."""
+        not_taken = {}
+        for call in calls:
+            if call["status"] != "confirmed":
+                continue
+            ordered = {
+                row["sku"] for row in self._db.execute(
+                    "SELECT sku FROM order_items JOIN orders USING (order_id) WHERE call_id = ?", (call["call_id"],)
+                )
+            }
+            for row in self._db.execute("SELECT sku FROM suggestions WHERE call_id = ?", (call["call_id"],)):
+                not_taken[row["sku"]] = date.fromisoformat(call["day"])
+            for sku in ordered:
+                not_taken.pop(sku, None)
+        return not_taken
 
     def orders(self) -> list[sqlite3.Row]:
         return self._db.execute(
