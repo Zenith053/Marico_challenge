@@ -75,3 +75,13 @@
 **Why:** it protects the relationship without leaving him short of stock.
 
 > **Review later:** the size of the steps is our guess. Adjust it after the shopkeeper trials.
+
+## 11. How many to try of a product he has never bought
+
+**Decision:** what shops of his size sell between two of his orders, limited by his fair share and his usual order value. We say it only if he asks.
+
+**Why:** we have no sales of his own to go by, and a first order that doesn't sell costs us his trust.
+
+**Why not a trained model yet:** we tested linear models, decision trees and neural networks on 1,000 known cases, and none was meaningfully better than this simple rule. Our largest network memorised the data: it was off by 0.1 pieces on cases it had seen, but by 1.9 on new ones, against 1.8 for the rule. The limit is the data, not the model.
+
+**At scale:** every call records what we suggested, what he took and how it sold. Once there is enough real data, we train one model for all products, and switch only when it beats the rule on the same test.
