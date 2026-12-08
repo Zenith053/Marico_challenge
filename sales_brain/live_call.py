@@ -16,6 +16,12 @@ from sales_brain.suggest import plan
 # Ways he may count single units. A box isn't here, because we aren't told what a box holds.
 PIECES = {"piece", "pack", "packet", "bottle", "pouch", "jar", "tin", "sachet", "unit"}
 
+# What note_outcome can record, apart from the order itself.
+OUTCOMES = (
+    "callback", "complaint", "human_request", "do_not_call", "wrong_number", "not_interested",
+    "request", "market_news",
+)
+
 
 class LiveCall:
     def __init__(self, data: Data, retailer_id: str, call_id: str, today: date = settings.TODAY):
@@ -34,6 +40,7 @@ class LiveCall:
         # he confirms the new version.
         self.confirmed_order: dict | None = None
         self._confirmed_units: dict[str, int] = {}
+        self.notes: list[dict] = []  # callbacks, complaints and so on, for the team
 
     def find_product(self, words: str) -> dict:
         """Find what he means, with price and stock. `words` are in English letters.
@@ -120,6 +127,29 @@ class LiveCall:
         stock_changed: tell him how many are available now. empty: there is nothing to confirm.
         """
         return self._done("confirm_order", self._confirm_order())
+
+    def note_outcome(self, kind: str, details: str, callback_time: str = "") -> dict:
+        """Record something for the team. `kind` is one of OUTCOMES.
+
+        ok: say it is noted. ask_time: a callback needs a time, so ask what suits him.
+        """
+        asked = {"kind": kind, "callback_time": callback_time}  # his own words stay out of the log
+        if kind not in OUTCOMES:
+            return self._done("note_outcome", {"status": "unknown_kind", "kinds": list(OUTCOMES)}, **asked)
+        if kind == "callback" and not callback_time.strip():
+            return self._done("note_outcome", {"status": "ask_time"}, **asked)
+        note = {
+            "call_id": self.call_id,
+            "retailer_id": self.shop.id,
+            "kind": kind,
+            "details": details.strip(),
+            "callback_time": callback_time.strip() or None,
+        }
+        if kind in ("callback", "human_request"):  # a new time replaces the old one
+            self.notes = [n for n in self.notes if n["kind"] != kind]
+        if note not in self.notes:
+            self.notes.append(note)
+        return self._done("note_outcome", {"status": "ok", "kind": kind}, **asked)
 
     def _confirm_order(self) -> dict:
         if self.confirmed_order and self._order == self._confirmed_units:

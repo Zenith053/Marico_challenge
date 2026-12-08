@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import pytest
 
+from sales_brain import logs
 from sales_brain.data import load
 from sales_brain.live_call import LiveCall
 
@@ -302,3 +303,40 @@ def test_tools_write_to_the_live_log(call, monkeypatch):
         ("test-call", "set_item"),
         {"shop": "R003", "sku": "P001", "quantity": 2, "unit": "box", "status": "ask_pieces"},
     )]
+
+
+def test_note_outcome_records_a_complaint_once(call):
+    for _ in range(2):
+        assert call.note_outcome("complaint", "Last order came 5 short")["status"] == "ok"
+    assert call.notes == [{
+        "call_id": "test-call", "retailer_id": "R003", "kind": "complaint",
+        "details": "Last order came 5 short", "callback_time": None,
+    }]
+    assert call.confirmed_order is None
+
+
+def test_a_callback_needs_a_time(call):
+    assert call.note_outcome("callback", "Busy now")["status"] == "ask_time"
+    assert call.notes == []
+    assert call.note_outcome("callback", "Busy now", "today after 5 PM")["status"] == "ok"
+    assert call.notes[0]["callback_time"] == "today after 5 PM"
+
+
+def test_a_new_callback_time_replaces_the_old_one(call):
+    call.note_outcome("human_request", "Wants a person")
+    call.note_outcome("human_request", "Wants a person", "tomorrow morning")
+    assert [n["callback_time"] for n in call.notes] == ["tomorrow morning"]
+
+
+def test_note_outcome_refuses_an_unknown_kind(call):
+    answer = call.note_outcome("refund", "Wants money back")
+    assert answer["status"] == "unknown_kind" and "complaint" in answer["kinds"]
+    assert call.notes == []
+
+
+def test_the_log_does_not_keep_the_shopkeepers_words(call, temporary_logs):
+    logs.start(live_mode=True)
+    call.note_outcome("complaint", "Ramesh delivered it broken")
+    logs.stop()
+    log = (temporary_logs / "live.log").read_text()
+    assert "complaint" in log and "Ramesh" not in log
