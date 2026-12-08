@@ -1,16 +1,21 @@
-"""The speech service with a fake connection. Nothing is sent to Azure."""
+"""The speech services with fake connections. Nothing is sent to Sarvam or Azure."""
 
+import base64
 import io
+import json
 import urllib.error
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace as Fake
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.server import serve
 
 from agent import speech, web
-from agent.speech import Azure, SpeechUnavailable
+from agent.speech import Azure, Sarvam, SpeechUnavailable
 from sales_brain.data import load
 
 ORIGIN = {"origin": "http://testserver"}
@@ -22,10 +27,12 @@ def workbook():
 
 
 @pytest.fixture
-def sent(monkeypatch):
-    """Requests that would have gone to Azure. Set `sent.problem` to make them fail."""
+def sent(monkeypatch, tmp_path):
+    """Requests that would have gone to the service. Set `sent.problem` to make them fail."""
     monkeypatch.setenv("AZURE_SPEECH_KEY", "secret-key")
     monkeypatch.setenv("AZURE_SPEECH_REGION", "centralindia")
+    monkeypatch.setenv("SARVAM_API_KEY", "secret-key")
+    monkeypatch.setattr(speech.settings, "SPEECH_DIR", tmp_path / "speech")
     sent = Fake(requests=[], problem=None, answer=b"mp3")
 
     def urlopen(request, timeout):
@@ -118,7 +125,146 @@ def test_azure_listens(sent, monkeypatch):
 def test_product_names_are_hints_in_both_scripts(workbook):
     hints = speech.hints(workbook, "hi-IN")
     assert {"Marico", "Saffola Honey", "सफोला हनी"} <= set(hints)
-    assert speech.hints(workbook, "ta-IN") == []
+    assert "Saffola Honey" in speech.hints(workbook, "ta-IN")
+    assert "सफोला हनी" not in speech.hints(workbook, "ta-IN")
+
+
+def test_sarvam_is_never_paid_twice_for_a_sentence(sent):
+    sent.answer = json.dumps({"request_id": "1", "audios": [base64.b64encode(b"mp3").decode()]}).encode()
+    assert Sarvam().speak("ନମସ୍କାର", "or-IN") == b"mp3"
+    assert Sarvam().speak("ନମସ୍କାର", "or-IN") == b"mp3"  # also after a restart
+    request, = sent.requests
+    body = json.loads(request.data)
+    assert request.full_url == "https://api.sarvam.ai/text-to-speech"
+    assert (body["text"], body["language_code"], body["speaker"]) == ("ନମସ୍କାର", "od-IN", "shubh")
+    with pytest.raises(SpeechUnavailable, match="Assamese"):
+        Sarvam().speak("নমস্কাৰ", "as-IN")
+    assert len(sent.requests) == 1
+
+
+@pytest.mark.parametrize("problem, answer, message", [
+    (http_error(403), b"", "key"), (http_error(402), b"", "out of credit"), (http_error(429), b"", "limit"),
+    (http_error(500), b"", "500"), (OSError("secret-key"), b"", "can't be reached"),
+    (None, b"<html>", "no sound"), (None, b'{"audios": []}', "no sound"),
+])
+def test_sarvam_problems_are_explained_and_not_saved(sent, problem, answer, message):
+    sent.problem, sent.answer = problem, answer
+    with pytest.raises(SpeechUnavailable, match=message) as raised:
+        Sarvam().speak("Hello", "en-IN")
+    assert "secret" not in str(raised.value)
+    assert not speech.settings.SPEECH_DIR.exists()
+
+
+def test_sarvam_needs_a_key(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.setattr(speech.settings, "PROJECT_DIR", tmp_path)
+    assert web.main(["--speech", "sarvam"]) == 1
+    assert "SARVAM_API_KEY" in capsys.readouterr().err
+
+
+@pytest.fixture
+def sarvam(sent, monkeypatch):
+    """A Sarvam on this computer. After each second of sound it sends the next of `answers`."""
+    fake = Fake(answers=[], events=[], request=None, close=None, refuse=None, ended=Event())
+
+    def handle(connection):
+        fake.request, sound = connection.request, 0
+        try:
+            for message in connection:
+                news = json.loads(message)
+                fake.events.append(news["event"])
+                if news["event"] == "end":
+                    break
+                sound += len(base64.b64decode(news["audio"]))
+                if sound % 32000 == 0 and fake.answers:
+                    for answer in fake.answers.pop(0):
+                        connection.send(json.dumps(answer))
+                    if fake.close and not fake.answers:
+                        connection.close(*fake.close)
+        except ConnectionClosed:
+            pass
+        fake.ended.set()
+
+    def check(connection, request):
+        return connection.respond(fake.refuse, "") if fake.refuse else None
+
+    with serve(handle, "127.0.0.1", 0, process_request=check) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(speech, "SARVAM_LISTEN", f"ws://127.0.0.1:{server.socket.getsockname()[1]}/ws")
+        yield fake
+        server.shutdown()
+
+
+class Page:
+    """Collects what a listener tells the page."""
+
+    def __init__(self):
+        self.heard, self.problems, self.told = [], [], Event()
+
+    def listen(self, hints=()):
+        return Sarvam().listen("hi-IN", hints, self.on_words, self.on_problem)
+
+    def on_words(self, *words):
+        self.heard.append(words)
+        if words[1]:
+            self.told.set()
+
+    def on_problem(self, text):
+        self.problems.append(text)
+        self.told.set()
+
+
+SECOND = [bytes(3200)] * 10
+
+
+def test_sarvam_listens(sarvam):
+    sarvam.answers = [
+        [{"event": "session.begin"}, {"event": "vad.speech_start", "utterance_idx": 0}],
+        [{"event": "transcript.partial", "utterance_idx": 0, "text": "दस"},
+         {"event": "error", "code": "chunk_too_large", "is_fatal": False},
+         {"event": "transcript.final", "utterance_idx": 0, "text": "दस piece"}],
+    ]
+    page = Page()
+    listener = page.listen(["Saffola Honey", "सफोला हनी", *["x"] * 60])
+    for chunk in SECOND:
+        listener.hear(chunk)
+    Event().wait(0.3)  # time to be told that he has started speaking
+    for chunk in SECOND:
+        listener.hear(chunk)
+    assert page.told.wait(5)
+    assert page.heard == [("दस", False, 750), ("दस piece", True, 750)]
+    listener.close()
+    assert sarvam.ended.wait(5) and sarvam.events[-1] == "end" and page.problems == []
+    options = parse_qs(urlsplit(sarvam.request.path).query)
+    assert options["language_code"] == ["hi-IN"] and options["sample_rate"] == ["16000"]
+    terms = json.loads(options["keyterms"][0])
+    assert terms[:2] == ["Saffola Honey", "सफोला हनी"] and len(terms) == 50
+    assert sarvam.request.headers["api-subscription-key"] == "secret-key" and "secret" not in sarvam.request.path
+
+
+@pytest.mark.parametrize("error, close, message", [
+    ([{"event": "error", "code": "invalid_subscription_key", "is_fatal": True, "status_code": 401}], (1003, ""), "Sarvam didn't accept the key"),
+    ([], (1003, "Rate limit exceeded"), "Sarvam is out of credit or over its limit"),
+    ([], (1011, ""), "Sarvam stopped listening"),
+    ([], (1000, ""), "Sarvam stopped listening"),
+])
+def test_the_page_is_told_once_if_sarvam_stops(sarvam, error, close, message):
+    sarvam.answers, sarvam.close = [error], close
+    page = Page()
+    listener = page.listen()
+    for chunk in SECOND:
+        listener.hear(chunk)
+    assert page.told.wait(5)
+    listener.hear(bytes(3200))  # the page hasn't stopped sending yet
+    listener.close()
+    assert page.problems == [message]
+
+
+def test_sarvam_can_refuse_to_listen(sarvam, workbook):
+    sarvam.refuse = 403
+    with TestClient(web.create_app(workbook, speech=Sarvam())) as client:
+        with client.websocket_connect("/api/listen?language=hi-IN", headers=ORIGIN) as socket:
+            assert socket.receive_json() == {"type": "problem", "text": "Sarvam didn't accept the key"}
 
 
 # The page's side

@@ -9,6 +9,9 @@ logs/
 # Calls and orders saved by the program
 marico.db*
 
+# Sentences already spoken by a paid speech service
+/speech/
+
 # Created automatically
 .venv/
 __pycache__/

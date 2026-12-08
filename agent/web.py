@@ -4,8 +4,8 @@ Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice A
 use Gemini. Run `python -m agent.web --gemini` to talk to the real AI.
 
 With "Talk instead of typing", Chrome turns speech into text and back. It may use Google's servers
-for both, even with the practice AI. `--speech azure` uses Azure instead (see speech.py), and goes
-back to Chrome if Azure can't be used.
+for both, even with the practice AI. `--speech sarvam` or `--speech azure` uses that service instead
+(see speech.py), and goes back to Chrome if it can't be used. Sarvam uses paid credit on every call.
 """
 
 import argparse
@@ -17,6 +17,7 @@ from contextlib import suppress
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlsplit
 
 import uvicorn
@@ -28,13 +29,14 @@ from agent.chat import describe
 from agent.conversation import CallEnded, Conversation, ToolUse
 from agent.gemini import AIUnavailable
 from agent.practice import PracticeAI
-from agent.speech import VOICES, Azure, SpeechUnavailable, hints
+from agent.speech import VOICES, Azure, Sarvam, SpeechUnavailable, hints
 from sales_brain import logs, settings
 from sales_brain.call_list import call_list
 from sales_brain.data import Data, DataError, Retailer, load
 from sales_brain.store import Store
 
 PAGE = Path(__file__).with_name("page.html")
+SERVICES = {"sarvam": Sarvam, "azure": Azure}
 # What to show for a finished call without an order, most important first.
 RESULTS = {
     "do_not_call": "Don't call again", "human_request": "Wants a person", "wrong_number": "Wrong number",
@@ -50,7 +52,7 @@ class Sentence(BaseModel):
 def create_app(
     workbook: Data, use_gemini: bool = False, today: date = settings.TODAY, delay: float = 0, speech=None
 ) -> FastAPI:
-    """`speech` is a speech service such as `Azure`. Without one, the page uses Chrome's."""
+    """`speech` is a speech service such as `Sarvam`. Without one, the page uses Chrome's."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     on_call: set[str] = set()  # shops being called right now, from any browser tab
 
@@ -127,9 +129,12 @@ def create_app(
         try:
             listener = await asyncio.to_thread(speech.listen, language, hints(workbook, language), on_words, on_problem)
             while True:
-                listener.hear(await socket.receive_bytes())
+                await asyncio.to_thread(listener.hear, await socket.receive_bytes())
         except WebSocketDisconnect:
             pass  # the call is over, or he changed language
+        except SpeechUnavailable as problem:
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await socket.send_json({"type": "problem", "text": str(problem)})
         except Exception:
             logging.getLogger("marico.live").exception("listening_failed")
             with suppress(RuntimeError, WebSocketDisconnect):
@@ -137,7 +142,7 @@ def create_app(
         finally:
             sender.cancel()
             if listener:
-                await asyncio.to_thread(listener.close)
+                Thread(target=listener.close).start()  # can't be cancelled, so it never keeps listening
 
     @app.websocket("/api/call/{shop_id}")
     async def call(socket: WebSocket, shop_id: str, voice: bool = False) -> None:
@@ -262,13 +267,13 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--gemini", action="store_true", help="use the real AI, which uses your Gemini limit")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--delay", type=float, default=0, help="seconds the practice AI takes to answer, to try a slow call")
-    parser.add_argument("--speech", choices=["chrome", "azure"], default="chrome", help="azure uses your Azure limit")
+    parser.add_argument("--speech", choices=["chrome", *SERVICES], default="chrome", help="sarvam uses your paid credit, and azure your free limit")
     options = parser.parse_args(arguments)
     logs.start(live_mode=True)
     try:
         workbook = load()
         Store(workbook).close()
-        speech = Azure() if options.speech == "azure" else None
+        speech = SERVICES[options.speech]() if options.speech in SERVICES else None
     except (DataError, OSError, SpeechUnavailable, sqlite3.Error) as problem:
         print(problem, file=sys.stderr)
         return 1

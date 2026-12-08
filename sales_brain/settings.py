@@ -24,6 +24,9 @@ SALES_MARGIN = 0.20
 # build.log and live.log go here. See logs.py.
 LOG_DIR = PROJECT_DIR / "logs"
 
+# Sentences that a paid speech service has already spoken, to use again for free.
+SPEECH_DIR = PROJECT_DIR / "speech"
+
 # The most product names the agent says at once. The list itself can be longer.
 NAMES_AT_ONCE = 3
 

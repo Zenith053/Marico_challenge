@@ -1,25 +1,38 @@
-"""Turns speech into text and text into speech with Azure, for languages Chrome can't speak.
+"""Turns speech into text and text into speech with Sarvam or Azure, for languages Chrome can't speak.
 
-This is the only file that knows the speech service. To use another one, write a class with the
-same `name`, `speak` and `listen`. The key stays on our server and never reaches the page.
+This is the only file that knows the speech services. To use another one, write a class with the
+same `name`, `speak` and `listen`. The keys stay on our server and never reach the page.
 
-Put AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env, then run `python -m agent.speech` to check
-them. The check doesn't use up the free hours.
+Sarvam: put SARVAM_API_KEY in .env. Everything sent to it uses paid credit, so what it says is kept
+in settings.SPEECH_DIR and never paid for twice, and live.log shows how much was used.
+
+Azure: put AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env, then run `python -m agent.speech` to
+check them. The check doesn't use up the free hours.
 """
 
+import base64
+import binascii
+import hashlib
 import json
 import sys
 import urllib.error
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
+from contextlib import suppress
+from threading import Thread
+from urllib.parse import urlencode
+from uuid import uuid4
 from xml.sax.saxutils import escape
 
 import azure.cognitiveservices.speech as sdk
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
+from websockets.sync.client import connect
 
 from agent.practice import in_hindi_script
 from sales_brain import settings
 from sales_brain.data import Data
+from sales_brain.logs import live
 
 # Men's voices, because the agent says "bol raha hoon".
 VOICES = {
@@ -71,7 +84,8 @@ class Azure:
         started saying them, in milliseconds of sound. Both are called from another thread."""
         config = sdk.SpeechConfig(subscription=self._key, region=self._region)
         config.speech_recognition_language = language
-        return AzureListener(config, hints, on_words, on_problem)
+        # Azure lists hints only for Hindi among our languages.
+        return AzureListener(config, hints if language == "hi-IN" else (), on_words, on_problem)
 
     def missing_voices(self) -> list[str]:
         """Our voices that this region doesn't have. Also shows that the key works."""
@@ -129,12 +143,133 @@ class AzureListener:
         self._recognizer.stop_continuous_recognition_async().get()
 
 
+SARVAM_SPEAK = "https://api.sarvam.ai/text-to-speech"
+SARVAM_LISTEN = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
+# A man's voice that speaks all of Sarvam's languages. The cheaper v4 voices leave out Malayalam and Odia.
+SARVAM_VOICE = {"model": "bulbul:v3", "speaker": "shubh", "output_audio_codec": "mp3", "speech_sample_rate": 24000}
+_SARVAM_HINTS = 50  # the most it takes
+_SARVAM_NOTICES_AFTER = 250  # milliseconds of speech before it tells us that he has started
+_SARVAM_REASONS = {
+    401: "didn't accept the key", 403: "didn't accept the key", 402: "is out of credit", 429: "is over its limit",
+}
+
+
+class Sarvam:
+    name = "Sarvam"
+
+    def __init__(self):
+        self._key = settings.secret("SARVAM_API_KEY")
+        if not self._key:
+            raise SpeechUnavailable("Put SARVAM_API_KEY in the .env file")
+
+    def speak(self, text: str, language: str) -> bytes:
+        """The text as MP3 sound."""
+        if language == "as-IN":
+            raise SpeechUnavailable("Sarvam can't speak Assamese")
+        code = "od-IN" if language == "or-IN" else language  # its code for Odia when speaking, but not when listening
+        body = json.dumps({"text": text, "language_code": code, **SARVAM_VOICE}).encode()
+        saved = settings.SPEECH_DIR / f"{hashlib.sha256(body).hexdigest()}.mp3"
+        if saved.exists():
+            return saved.read_bytes()
+        request = urllib.request.Request(SARVAM_SPEAK, body, {
+            "api-subscription-key": self._key, "Content-Type": "application/json", "User-Agent": "call-page",
+        })
+        try:
+            with urllib.request.urlopen(request, timeout=15) as answer:
+                sound = base64.b64decode(json.load(answer)["audios"][0])
+        except urllib.error.HTTPError as problem:
+            raise SpeechUnavailable(_sarvam_problem(problem.code)) from None
+        except OSError:
+            raise SpeechUnavailable("Sarvam can't be reached") from None
+        except (ValueError, KeyError, IndexError, TypeError, binascii.Error):
+            raise SpeechUnavailable("Sarvam sent no sound") from None
+        live.info("speech_used", extra={"details": {"service": self.name, "characters_spoken": len(text)}})
+        settings.SPEECH_DIR.mkdir(exist_ok=True)
+        unfinished = saved.with_suffix(f".{uuid4().hex}")
+        unfinished.write_bytes(sound)
+        unfinished.replace(saved)
+        return sound
+
+    def listen(
+        self, language: str, hints: Iterable[str], on_words: Callable[[str, bool, int], None],
+        on_problem: Callable[[str], None],
+    ) -> "SarvamListener":
+        """Start listening. See `Azure.listen`."""
+        options = urlencode({
+            "language_code": language, "model": "saaras:v4", "sample_rate": SAMPLES_PER_SECOND, "encoding": "linear16",
+            "mode": "codemix",  # English words in English letters, as in our product names
+            "silence_duration_ms": 500,  # the page itself waits a little longer before it answers
+            "min_speech_duration_ms": _SARVAM_NOTICES_AFTER,
+            "keyterms": json.dumps(list(hints)[:_SARVAM_HINTS], ensure_ascii=False),
+        })
+        try:
+            connection = connect(
+                f"{SARVAM_LISTEN}?{options}", additional_headers={"api-subscription-key": self._key},
+                user_agent_header="call-page", close_timeout=2, legacy=True,
+            )
+        except InvalidStatus as problem:
+            raise SpeechUnavailable(_sarvam_problem(problem.response.status_code)) from None
+        except (OSError, WebSocketException):
+            raise SpeechUnavailable("Sarvam can't be reached") from None
+        return SarvamListener(connection, on_words, on_problem)
+
+
+def _sarvam_problem(status: int) -> str:
+    return f"Sarvam {_SARVAM_REASONS.get(status, f'had a problem ({status})')}"
+
+
+class SarvamListener:
+    def __init__(self, connection, on_words, on_problem):
+        self._connection, self._on_words, self._on_problem = connection, on_words, on_problem
+        self._heard = 0  # milliseconds of sound sent so far
+        self._closing = False
+        self._reader = Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def hear(self, sound: bytes) -> None:
+        with suppress(ConnectionClosed):  # _read tells the page
+            self._connection.send(json.dumps({"event": "audio_input", "audio": base64.b64encode(sound).decode()}))
+            self._heard += len(sound) * 1000 // (2 * SAMPLES_PER_SECOND)
+
+    def close(self) -> None:
+        self._closing = True
+        with suppress(ConnectionClosed):
+            self._connection.send(json.dumps({"event": "end"}))
+        self._connection.close()
+        self._reader.join(3)
+        live.info("speech_used", extra={"details": {"service": Sarvam.name, "seconds_heard": self._heard / 1000}})
+
+    def _read(self) -> None:
+        started = {}  # when he began each thing he said. Sarvam doesn't say, so we go by the sound sent.
+        why = "Sarvam stopped listening"
+        try:
+            for message in self._connection:
+                news = json.loads(message)
+                event, spoken = news.get("event"), news.get("utterance_idx")
+                if event == "vad.speech_start":
+                    started[spoken] = max(0, self._heard - _SARVAM_NOTICES_AFTER)
+                elif event in ("transcript.partial", "transcript.final") and news.get("text") and not self._closing:
+                    at = started.setdefault(spoken, self._heard)
+                    self._on_words(news["text"], event == "transcript.final", at)
+                elif event == "error":
+                    live.warning("listening_problem", extra={"details": {"code": news.get("code"), "message": news.get("message")}})
+                    if news.get("is_fatal"):
+                        why = _sarvam_problem(news["status_code"]) if news.get("status_code") in _SARVAM_REASONS else why
+        except ConnectionClosed as problem:
+            if problem.rcvd and not self._closing:
+                live.warning("listening_closed", extra={"details": {"code": problem.rcvd.code, "reason": problem.rcvd.reason}})
+                if problem.rcvd.code == 1003 and why == "Sarvam stopped listening":
+                    why = "Sarvam is out of credit or over its limit"
+        except Exception:
+            live.exception("listening_failed")
+        if not self._closing:
+            self._on_problem(why)
+
+
 def hints(data: Data, language: str) -> list[str]:
-    """Product names to listen for. Azure lists this feature only for Hindi among our languages."""
-    if language != "hi-IN":
-        return []
+    """Product names to listen for."""
     names = dict.fromkeys(product.name for product in data.products.values())
-    return ["Marico", *names, *filter(None, map(in_hindi_script, names))]
+    return ["Marico", *names, *(filter(None, map(in_hindi_script, names)) if language == "hi-IN" else ())]
 
 
 def main() -> int:
