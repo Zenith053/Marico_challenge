@@ -3,7 +3,6 @@
 The conversation stays with us (store=False), so every request sends all of it.
 """
 
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -57,13 +56,7 @@ def tool_result(request: ToolRequest, result: str) -> dict:
 
 def read_key() -> str:
     """The key from GEMINI_API_KEY, or from the .env file in the project folder."""
-    key = os.environ.get("GEMINI_API_KEY", "")
-    env_file = settings.PROJECT_DIR / ".env"
-    if not key and env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == "GEMINI_API_KEY":
-                key = value.strip().strip("\"'")
+    key = settings.secret("GEMINI_API_KEY")
     if not key:
         raise AIUnavailable("There is no Gemini key. Put GEMINI_API_KEY=your-key in the .env file.")
     return key

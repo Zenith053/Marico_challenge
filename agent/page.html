@@ -85,7 +85,7 @@
   <h1>Marico calls</h1>
   <span class="soft" id="day"></span>
   <span class="badge" id="ai"></span>
-  <label id="voiceLabel"><input type="checkbox" id="voice"> Talk instead of typing
+  <label id="voiceLabel"><input type="checkbox" id="voice" disabled> Talk instead of typing
     <span class="soft" id="voiceNote">Chrome may send speech to Google</span></label>
 </header>
 <main>
@@ -137,8 +137,10 @@ const KINDS = {
 };
 let socket = null, units = {}, order = null, practice = true;
 
-// Voice. Chrome turns speech into text and text into speech.
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Voice. Chrome turns speech into text and back, or our server does it with a speech service.
+const ChromeRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let service = null;  // the speech service's name, or null for Chrome
+let Recognition = null;
 const PAUSE = 1200;  // milliseconds of silence that mean he has finished
 const LANGUAGES = {
   Hindi: "hi-IN", Marathi: "mr-IN", Bengali: "bn-IN", Assamese: "as-IN", Gujarati: "gu-IN", Odia: "or-IN",
@@ -286,12 +288,12 @@ function voiceFor(name) {
 // Says the text one sentence at a time, and keeps `speaking` up to date for interruptions.
 async function speak(text, isReply = false) {
   const mine = turn;
-  for (; voiceWaits < 20 && !speechSynthesis.getVoices().length; voiceWaits++) {  // they can load late
+  for (; !service && voiceWaits < 20 && !speechSynthesis.getVoices().length; voiceWaits++) {  // they can load late
     await new Promise(done => setTimeout(done, 100));
   }
   if (mine !== turn) return;
-  const voice = voiceFor(language);
-  if (!voice && speechSynthesis.getVoices().length) {
+  const voice = window.speechSynthesis && voiceFor(language);
+  if (!service && !voice && speechSynthesis.getVoices().length) {
     line(`Chrome has no ${language} voice, so this reply is only on the screen`, "info");
     return;
   }
@@ -304,9 +306,17 @@ async function speak(text, isReply = false) {
     speaking = { isReply, start: index, ours: [...before, ...words], since: Date.now(),
       question: i === sentences.length - 1 && sentence.endsWith("?") };
     before = words;
+    const now = speaking, aloud = readable(sentence);
+    if (service) {
+      const next = sentences[i + 1];
+      const sound = getSound(aloud);
+      if (next) sound.then(() => mine === turn && getSound(readable(next[0])));  // ready before we need it
+      const played = await play(await sound, now, mine);
+      if (played || mine !== turn) continue;
+      if (!window.speechSynthesis) return;  // the words are still on the screen
+    }
     await new Promise(done => {
-      const utterance = new SpeechSynthesisUtterance(sentence.replace(/(\d) g\b/g, "$1 gram").replace(/(\d) kg\b/g, "$1 kilo"));
-      const now = speaking;
+      const utterance = new SpeechSynthesisUtterance(aloud);
       utterances.push(utterance);
       if (voice) utterance.voice = voice;
       utterance.lang = voice?.lang ?? LANGUAGES[language];  // without a list, Chrome picks the voice
@@ -316,7 +326,151 @@ async function speak(text, isReply = false) {
       speechSynthesis.speak(utterance);
     });
   }
-  if (mine === turn) speechSynthesis.cancel();
+  if (mine === turn) window.speechSynthesis?.cancel();
+}
+
+const readable = sentence => sentence.replace(/(\d) g\b/g, "$1 gram").replace(/(\d) kg\b/g, "$1 kilo");
+
+// Speech from the service. A sentence that is being fetched is never asked for twice.
+const sounds = new Map();
+let player = null;
+function getSound(text) {
+  const key = `${language} ${text}`;
+  if (!sounds.has(key)) {
+    const sound = fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language: LANGUAGES[language] }) })
+      .then(async answer => answer.ok ? answer.blob() : Promise.reject(new Error(await answer.text())))
+      .catch(problem => {
+        sounds.delete(key);
+        tellOnce(`${problem.message || `${service} can't speak`}. Chrome's voice is used where there is one.`);
+        return null;
+      });
+    sounds.set(key, sound);
+    if (sounds.size > 100) sounds.delete(sounds.keys().next().value);
+  }
+  return sounds.get(key);
+}
+
+async function play(sound, now, mine) {  // false if it couldn't be played
+  if (!sound || mine !== turn) return false;
+  const address = URL.createObjectURL(sound);
+  const audio = player = new Audio(address);
+  const played = await new Promise(done => {
+    audio.onplaying = () => { now.since = Date.now(); };
+    audio.onended = audio.onpause = () => done(true);
+    audio.onerror = () => done(false);
+    audio.play().catch(() => done(mine !== turn));
+  });
+  URL.revokeObjectURL(address);
+  return played;
+}
+
+let told = new Set();  // problems already shown on this call
+function tellOnce(text) {
+  if (!told.has(text)) line(text, "info");
+  told.add(text);
+}
+
+// Listening with the service. The microphone's sound goes to our server for the whole call, and
+// each turn takes only the words that he began after it started. It works like Chrome's own.
+let ears = null;  // the connection to our server
+let samplesFrom = null;  // the microphone as a stream of samples
+const TO_SAMPLES = `registerProcessor("samples", class extends AudioWorkletProcessor {
+  chunk = new Int16Array(1600); used = 0;
+  process([[channel]]) {
+    for (const value of channel ?? []) {
+      this.chunk[this.used++] = Math.max(-1, Math.min(1, value)) * 32767;
+      if (this.used === this.chunk.length) { this.port.postMessage(this.chunk.slice()); this.used = 0; }
+    }
+    return true;
+  }
+});`;
+
+async function openSound(stream) {
+  const context = new AudioContext({ sampleRate: 16000 });
+  const code = URL.createObjectURL(new Blob([TO_SAMPLES], { type: "text/javascript" }));
+  await context.audioWorklet.addModule(code);
+  URL.revokeObjectURL(code);
+  const samples = new AudioWorkletNode(context, "samples", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+  samples.port.onmessage = ({ data }) => {
+    if (!ears) return;
+    ears.sent += data.length / 16;
+    if (ears.socket.readyState === WebSocket.OPEN) ears.socket.send(data);
+    else ears.early.push(data);
+  };
+  context.createMediaStreamSource(stream).connect(samples);
+  return context;
+}
+
+function openEars(code) {
+  if (ears?.code === code) return ears;
+  closeEars();
+  const address = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/listen?language=${code}`;
+  const mine = ears = { code, socket: new WebSocket(address), sent: 0, early: [], listener: null };
+  mine.socket.onopen = () => mine.early.splice(0).forEach(data => mine.socket.send(data));
+  mine.socket.onmessage = event => {
+    const news = JSON.parse(event.data);
+    if (mine !== ears) return;
+    if (news.type === "words") mine.listener?.take(news);
+    else useChrome(news.text);
+  };
+  mine.socket.onclose = () => { if (mine === ears) useChrome(`${service} stopped listening`); };
+  return mine;
+}
+
+function closeEars() {
+  const old = ears;
+  ears = null;
+  old?.socket.close();
+}
+
+class ServiceRecognition {
+  results = [];
+  start() {
+    if (!samplesFrom) {
+      setTimeout(() => this.onerror?.({ error: "audio-capture" }));
+      return;
+    }
+    const mine = openEars(this.lang);
+    this.from = mine.sent;
+    mine.listener = this;
+  }
+  take({ text, final, at }) {
+    if (at < this.from - 300) return;  // the end of something he said before this turn
+    if (this.results.length && !this.results.at(-1).isFinal) this.results.pop();
+    this.results.push({ 0: { transcript: text }, isFinal: final });
+    this.onresult?.({ results: this.results });
+  }
+  abort() {
+    if (ears?.listener === this) ears.listener = null;
+    setTimeout(() => this.onend?.());
+  }
+}
+
+function useChrome(why) {  // for the rest of this call
+  const wasListening = Boolean(recognition);
+  stopListening();
+  closeEars();
+  if (ChromeRecognition) {
+    Recognition = ChromeRecognition;
+    tellOnce(`${why}. Chrome is listening instead.`);
+    if (wasListening) hear();
+  } else {
+    microphone = false;
+    tellOnce(`${why}. You can type for now.`);
+    if (!speaking) setState("");
+  }
+}
+
+function setUpVoice(name) {  // once we know which speech the server uses
+  if (socket || (Recognition && service === name)) return;
+  service = name;
+  Recognition = service ? ServiceRecognition : ChromeRecognition;
+  $("voice").disabled = !Recognition;
+  $("voiceNote").textContent = !Recognition ? "Needs Chrome" : service ? `Speech goes to ${service}` : "Chrome may send speech to Google";
+  if (!Recognition) return;
+  $("voice").checked = localStorage.getItem("voice") === "true";
+  window.speechSynthesis?.getVoices();  // Chrome loads its voices only after being asked
 }
 
 function stopListening() {
@@ -330,22 +484,32 @@ async function openMicrophone(forCall) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia(
       { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    if (socket === forCall) track = stream.getAudioTracks()[0];
-    else stream.getTracks().forEach(old => old.stop());  // he hung up while Chrome was asking
+    const context = service ? await openSound(stream) : null;
+    if (socket === forCall) {
+      track = stream.getAudioTracks()[0];
+      samplesFrom = context;
+    } else {  // he hung up while Chrome was asking
+      stream.getTracks().forEach(old => old.stop());
+      context?.close();
+    }
   } catch {
     // Chrome's own listening asks for the microphone again and tells him what is wrong.
   }
 }
 
 function closeMicrophone() {
+  closeEars();
   track?.stop();
-  track = null;
+  samplesFrom?.close();
+  track = samplesFrom = null;
 }
 
 function stopSpeaking() {
   if (speaking?.isReply) cut = speaking.start;
   speaking = null;
   turn++;
+  player?.pause();
+  player = null;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
 
@@ -403,8 +567,8 @@ function hear(quickEnds = 0) {
     recognition = null;
     clearTimeout(quietTimer);
     const blocked = ["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error);
-    line(blocked ? "Chrome can't use the microphone. Allow it next to the address bar. You can type for now."
-      : `Chrome couldn't listen (${event.error}). You can type for now.`, "info");
+    line(blocked ? "The page can't use the microphone. Allow it next to the address bar. You can type for now."
+      : `Listening didn't work (${event.error}). You can type for now.`, "info");
     if (!speaking) setState("");
     microphone = false;
   };
@@ -420,7 +584,7 @@ function hear(quickEnds = 0) {
     }
     recognition = null;
     clearTimeout(quietTimer);
-    line("Chrome keeps stopping the microphone. You can type for now.", "info");
+    line("The microphone keeps stopping. You can type for now.", "info");
     if (!speaking) setState("");
     microphone = false;
   };
@@ -560,6 +724,7 @@ async function showShops() {
   }
   $("day").textContent = list.day;
   practice = list.ai !== "gemini";
+  setUpVoice(list.speech);
   $("ai").textContent = list.ai === "gemini" ? "Gemini" : "Practice AI, not Gemini";
   const finished = list.today.filter(s => s.state === "ordered" || s.state === "done").length;
   $("count").textContent = `${finished} of ${list.today.length} done`;
@@ -652,6 +817,7 @@ function call(shopId) {
   cut = null;
   alsoSaid = closing = leaving = "";
   hasSpoken = false;
+  told = new Set();
   microphone = true;
   let finished = false;
   mine.onmessage = event => {
@@ -715,6 +881,7 @@ function call(shopId) {
     stopVoice();
     closeMicrophone();
     setState("");
+    if (service) Recognition = ServiceRecognition;  // try it again on the next call
     $("voice").disabled = !Recognition;
     $("hangUp").hidden = true;
     $("words").disabled = $("send").disabled = true;
@@ -748,13 +915,6 @@ $("words").oninput = () => {  // he is typing this one instead
 };
 $("hangUp").onclick = () => hangUp("hung_up");
 $("voice").onchange = () => localStorage.setItem("voice", $("voice").checked);
-if (Recognition) {
-  $("voice").checked = localStorage.getItem("voice") === "true";
-  speechSynthesis.getVoices();  // Chrome loads its voices only after being asked
-} else {
-  $("voice").disabled = true;
-  $("voiceNote").textContent = "Needs Chrome";
-}
 $("callOther").onclick = () => call($("other").value);
 showOrder({ status: "empty", items: [], total_inr: 0 });
 showShops();

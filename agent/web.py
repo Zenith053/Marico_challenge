@@ -4,7 +4,8 @@ Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice A
 use Gemini. Run `python -m agent.web --gemini` to talk to the real AI.
 
 With "Talk instead of typing", Chrome turns speech into text and back. It may use Google's servers
-for both, even with the practice AI.
+for both, even with the practice AI. `--speech azure` uses Azure instead (see speech.py), and goes
+back to Chrome if Azure can't be used.
 """
 
 import argparse
@@ -19,13 +20,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from agent.chat import describe
 from agent.conversation import CallEnded, Conversation, ToolUse
 from agent.gemini import AIUnavailable
 from agent.practice import PracticeAI
+from agent.speech import VOICES, Azure, SpeechUnavailable, hints
 from sales_brain import logs, settings
 from sales_brain.call_list import call_list
 from sales_brain.data import Data, DataError, Retailer, load
@@ -39,7 +42,15 @@ RESULTS = {
 }
 
 
-def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.TODAY, delay: float = 0) -> FastAPI:
+class Sentence(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+    language: str
+
+
+def create_app(
+    workbook: Data, use_gemini: bool = False, today: date = settings.TODAY, delay: float = 0, speech=None
+) -> FastAPI:
+    """`speech` is a speech service such as `Azure`. Without one, the page uses Chrome's."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     on_call: set[str] = set()  # shops being called right now, from any browser tab
 
@@ -73,14 +84,64 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
         return {
             "day": f"{today:%d %b %Y}",
             "ai": "gemini" if use_gemini else "practice",
+            "speech": speech.name if speech else None,
             "today": rows,
             "all": [_shop(shop) for shop in data.retailers.values() if not shop.do_not_call],
         }
 
+    @app.post("/api/speak")
+    def speak(sentence: Sentence, request: Request) -> Response:
+        if not _from_our_page(request.headers):
+            return Response(status_code=403)
+        if speech is None or sentence.language not in VOICES:
+            return Response(status_code=404)
+        try:
+            return Response(speech.speak(sentence.text, sentence.language), media_type="audio/mpeg")
+        except SpeechUnavailable as problem:
+            return Response(str(problem), status_code=503)
+
+    @app.websocket("/api/listen")
+    async def listen(socket: WebSocket, language: str) -> None:
+        """Takes the microphone's sound and sends back the words."""
+        if not _from_our_page(socket.headers) or speech is None or language not in VOICES:
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        loop, events = asyncio.get_running_loop(), asyncio.Queue()
+
+        def show(event: dict) -> None:
+            with suppress(RuntimeError):  # the page has closed, and so has the loop
+                loop.call_soon_threadsafe(events.put_nowait, event)
+
+        async def send_events() -> None:
+            while True:
+                await socket.send_json(await events.get())
+
+        def on_words(text: str, final: bool, at: int) -> None:
+            show({"type": "words", "text": text, "final": final, "at": at})
+
+        def on_problem(text: str) -> None:
+            show({"type": "problem", "text": text})
+
+        sender, listener = asyncio.create_task(send_events()), None
+        try:
+            listener = await asyncio.to_thread(speech.listen, language, hints(workbook, language), on_words, on_problem)
+            while True:
+                listener.hear(await socket.receive_bytes())
+        except WebSocketDisconnect:
+            pass  # the call is over, or he changed language
+        except Exception:
+            logging.getLogger("marico.live").exception("listening_failed")
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await socket.send_json({"type": "problem", "text": f"{speech.name} couldn't start listening"})
+        finally:
+            sender.cancel()
+            if listener:
+                await asyncio.to_thread(listener.close)
+
     @app.websocket("/api/call/{shop_id}")
     async def call(socket: WebSocket, shop_id: str, voice: bool = False) -> None:
-        # Other websites open in the same browser must not be able to start calls.
-        if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
+        if not _from_our_page(socket.headers):
             await socket.close(code=1008)
             return
         await socket.accept()
@@ -179,6 +240,11 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
     return app
 
 
+def _from_our_page(headers) -> bool:
+    """Other websites open in the same browser must not be able to start calls or use our limits."""
+    return urlsplit(headers.get("origin", "")).netloc == headers.get("host")
+
+
 def _shop(shop: Retailer) -> dict:
     return {"id": shop.id, "name": shop.name, "city": shop.city, "language": shop.language}
 
@@ -196,18 +262,20 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--gemini", action="store_true", help="use the real AI, which uses your Gemini limit")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--delay", type=float, default=0, help="seconds the practice AI takes to answer, to try a slow call")
+    parser.add_argument("--speech", choices=["chrome", "azure"], default="chrome", help="azure uses your Azure limit")
     options = parser.parse_args(arguments)
     logs.start(live_mode=True)
     try:
         workbook = load()
         Store(workbook).close()
-    except (DataError, OSError, sqlite3.Error) as problem:
+        speech = Azure() if options.speech == "azure" else None
+    except (DataError, OSError, SpeechUnavailable, sqlite3.Error) as problem:
         print(problem, file=sys.stderr)
         return 1
     print(f"Call page: http://127.0.0.1:{options.port}  ({'Gemini' if options.gemini else 'practice AI'}, Ctrl+C stops it)")
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     # Only this computer can open it.
-    uvicorn.run(create_app(workbook, options.gemini, delay=options.delay), host="127.0.0.1", port=options.port, log_level="warning")
+    uvicorn.run(create_app(workbook, options.gemini, delay=options.delay, speech=speech), host="127.0.0.1", port=options.port, log_level="warning")
     return 0
 
 

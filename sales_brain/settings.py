@@ -84,3 +84,14 @@ CALLS_PER_DAY = 20
 # SKUs that have just been launched, such as ("P012",). They are suggested first, but only to
 # shops they suit. Marico's data has no launch dates, so this stays empty until we are told.
 NEW_LAUNCHES: tuple[str, ...] = ()
+
+
+def secret(name: str) -> str:
+    """A key from the environment, or from the .env file in the project folder. Empty if not set."""
+    value, env_file = os.environ.get(name, ""), PROJECT_DIR / ".env"
+    if not value and env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            key, _, text = line.partition("=")
+            if key.strip() == name:
+                value = text.strip().strip("\"'")
+    return value

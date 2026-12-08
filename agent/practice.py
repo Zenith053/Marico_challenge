@@ -111,6 +111,12 @@ def to_english_letters(words: str) -> str:
     return re.sub(r"[\u0900-\u0963\u0970-\u097f]+", lambda word: _TO_ENGLISH.get(_plain(word[0]), ""), words)
 
 
+def in_hindi_script(name: str) -> str | None:
+    """A product name as Hindi speakers write it, or None if we don't know one of its words."""
+    words = [_HINDI.get(word.lower(), "").split(" ")[0] for word in name.split()]
+    return " ".join(words) if all(words) else None
+
+
 class PracticeAI:
     def __init__(self, data: Data, retailer_id: str, voice: bool = False, delay: float = 0):
         """`delay` is how many seconds each answer takes, to see what a slow AI feels like."""
