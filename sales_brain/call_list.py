@@ -74,7 +74,7 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
         days_since_order < rest
         or (memory.fewer_calls and memory.last_call and (today - memory.last_call).days < rest)
         or memory.last_call == today
-        or (memory.said_no and (today - memory.said_no).days < settings.DAYS_AFTER_NO)
+        or (memory.no_order and (today - memory.no_order).days < settings.DAYS_AFTER_NO_ORDER)
     ):
         return None
 

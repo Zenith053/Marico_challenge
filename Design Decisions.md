@@ -61,3 +61,17 @@
 **Decision:** call once his low products are worth a quarter of his typical order, starting with the shops that have the most sales at risk. After an order, leave him alone for a quarter of his usual gap.
 
 **Why:** in our simulation, this kept 87% of products on the shelf, against 84% if we wait for half an order, for about one extra delivery a month. Chasing availability alone reached 92%, but needed over 3 times as many deliveries.
+
+## 9. Remember what he couldn't get and how he reacted
+
+**Decision:** save the products he asked for but couldn't get, his mood and his important words. When a product is back, the next call starts with it, and he is put slightly ahead of other shops.
+
+**Why:** he feels heard, and the boost is small so that other shops don't lose out.
+
+## 10. Call less if he finds our calls too frequent
+
+**Decision:** wait longer between calls and suggest a little more each time. Once he orders without complaining about the calls, go back to normal step by step.
+
+**Why:** it protects the relationship without leaving him short of stock.
+
+> **Review later:** the size of the steps is our guess. Adjust it after the shopkeeper trials.

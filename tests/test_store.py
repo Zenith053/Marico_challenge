@@ -199,17 +199,19 @@ def test_a_missed_callback_stays_on_the_list_until_he_answers(calls):
     assert calls.data(later(2)).memory_of("R003").callback is None
 
 
-def test_we_wait_three_days_after_a_no(calls):
+@pytest.mark.parametrize("said_no", [True, False])  # or he only went quiet
+def test_we_wait_three_days_if_he_did_not_order(calls, said_no):
     assert check_shop(calls.data(), "R003")
-    calls.start().note_outcome("not_interested", "Has enough")
+    call = calls.start()
+    if said_no:
+        call.note_outcome("not_interested", "Has enough")
     due = [check_shop(calls.data(later(n)), "R003", later(n)) is not None for n in range(5)]
     assert due == [False, False, False, True, True]
 
 
-def test_a_shop_is_not_called_twice_in_a_day(calls):
-    calls.start()
-    assert check_shop(calls.data(), "R003") is None
-    assert check_shop(calls.data(later(1)), "R003", later(1))
+def test_we_can_try_again_if_nobody_answered(calls):
+    calls.start(answered=False)
+    assert check_shop(calls.data(), "R003")
 
 
 def test_products_he_left_out_do_not_bring_the_call_forward(calls):
@@ -295,7 +297,7 @@ def test_what_he_could_not_get_is_offered_first_once_it_is_back(calls, store):
     memory = calls.data().memory_of("R003")
     assert (memory.missed["P012"].wanted, memory.missed["P012"].got, memory.upset) == (6, 0, True)
 
-    day = later(2)
+    day = later(3)
     text = for_shop(calls.data(day), "R003", day)
     assert f'On 20 November they were frustrated and said: "{ANGRY}"' in text
     assert "still has none. Don't bring it up." in text and "## Back in stock" not in text
@@ -312,23 +314,23 @@ def test_what_he_could_not_get_is_offered_first_once_it_is_back(calls, store):
 
 
 def test_he_is_put_only_a_little_ahead(calls, store):
-    before = check_shop(calls.data(later(1)), "R003", later(1))
+    before = check_shop(calls.data(later(3)), "R003", later(3))
     assert before.weight == 1
     call = calls.start()
     call.set_item("P012", 1)
     store.set_stock("D001", "P012", 40)
-    assert check_shop(calls.data(later(1)), "R003", later(1)).weight == pytest.approx(1.1)
+    assert check_shop(calls.data(later(3)), "R003", later(3)).weight == pytest.approx(1.1)
     call.note_reaction("frustrated", ANGRY)
-    upset = check_shop(calls.data(later(1)), "R003", later(1))
+    upset = check_shop(calls.data(later(3)), "R003", later(3))
     assert upset.weight == pytest.approx(1.2)
     assert upset.priority == pytest.approx(upset.sales_at_risk_inr * 1.2)
-    calls.start(day=later(1)).note_reaction("pleased", "bahut badhiya")
-    assert not calls.data(later(1)).memory_of("R003").upset
+    calls.start(day=later(3)).note_reaction("pleased", "bahut badhiya")
+    assert not calls.data(later(3)).memory_of("R003").upset
 
 
 def test_being_upset_alone_does_not_change_the_order_of_calls(calls):
     calls.start().note_reaction("frustrated", "bahut mehenga hai")
-    assert check_shop(calls.data(later(1)), "R003", later(1)).weight == 1
+    assert check_shop(calls.data(later(3)), "R003", later(3)).weight == 1
 
 
 def test_his_share_of_a_short_product_is_a_little_bigger(calls, store):

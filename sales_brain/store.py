@@ -309,6 +309,7 @@ class Store:
             callback = callbacks.get(shop)
             memory[shop] = Memory(
                 last_call=last_day,
+                no_order=last_day if last and last["status"] != "confirmed" else None,
                 said_no=last_day if last and last["said_no"] and last["status"] != "confirmed" else None,
                 callback=callback and Callback(
                     date.fromisoformat(callback["callback_day"]),

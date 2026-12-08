@@ -109,6 +109,7 @@ class Memory:
     """What earlier calls tell us about a shop. Read from the database by `store`."""
 
     last_call: date | None = None  # the last one he answered
+    no_order: date | None = None  # he didn't order on the last call, for any reason
     said_no: date | None = None  # he didn't want to order on the last call
     callback: Callback | None = None
     on_hold: str | None = None  # why the AI shouldn't call until the team has acted
