@@ -78,6 +78,27 @@ def test_only_a_yes_places_the_order(tools, call, words, answer, status):
     assert (call.confirmed_order is not None) == (status == "ok")
 
 
+@pytest.mark.parametrize("missed, status", [
+    ("Saffola Honey 4. Total 2,480 rupaye. Confirm kar doon?", "read_back_first"),
+    ("Total 2,480 rupaye. Confirm kar doon?", "read_back_first"),
+    ("Saffola Honey das piece. Confirm?", "read_back_first"),
+    ("Confirm kar doon?", "ok"),  # he had heard the whole order
+    ("", "ok"),
+])
+def test_a_yes_to_half_a_read_back_does_not_count(tools, call, missed, status):
+    tools.run("set_item", ADD_10)
+    tools.run("read_order", {})
+    tools.shopkeeper_spoke("haan bhej do", missed)
+    assert tools.run("confirm_order", YES)["status"] == status
+    tools.shopkeeper_spoke("haan")
+    if status != "ok":
+        assert tools.run("confirm_order", YES)["status"] == status  # still not read in full
+        tools.run("read_order", {})
+        tools.shopkeeper_spoke("haan")
+        assert tools.run("confirm_order", YES)["status"] == "ok"
+    assert call.confirmed_order["total_inr"] == 1760
+
+
 def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
     many = ADD_10 | {"quantity": 100}
     assert tools.run("set_item", many)["status"] == "check_quantity"
@@ -150,6 +171,21 @@ def test_an_order_from_greeting_to_confirmation(data):
     result = ai.seen[2][-1]
     assert result["type"] == "function_result" and result["call_id"] == "id-set_item"
     assert json.loads(result["result"][0]["text"])["status"] == "ok"
+
+
+def test_the_ai_is_told_what_he_may_not_have_heard(data):
+    ai = ScriptedAI(speaks("10 likh diye. Saffola Honey bhi bhej doon?"), speaks("Ji"), speaks("Ji"), speaks("Ji"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    talk.say("ruko, 12 kar do", heard=14)
+    talk.say("haan", also_said="Hello ji?")
+    talk.say("bas", heard=500)
+    said = [history[-1]["content"][0]["text"] for history in ai.seen[1:]]
+    assert said == [
+        '(They interrupted you. They may not have heard this: "Saffola Honey bhi bhej doon?")\nruko, 12 kar do',
+        '(They were quiet, so you also said: "Hello ji?")\nhaan',
+        "bas",
+    ]
 
 
 def test_a_retry_keeps_what_was_done_and_does_not_repeat_it(data):

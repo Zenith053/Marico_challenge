@@ -129,10 +129,16 @@ class Toolbox:
         self._call = call
         self._words = ""  # what he said last
         self._read_this_turn = False
+        self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
         self._unusual: list[dict] = []  # quantities to check with him before adding them
 
-    def shopkeeper_spoke(self, words: str) -> None:
-        """Start a new turn. Anything that needed an answer can now go ahead."""
+    def shopkeeper_spoke(self, words: str, missed: str = "") -> None:
+        """Start a new turn. Anything that needed an answer can now go ahead.
+
+        `missed` is the part of our last reply that he may not have heard.
+        """
+        if self._read_this_turn and missed and not _only_the_question(missed):
+            self._read_again = True
         self._words = words
         self._read_this_turn = False
         self._unusual.clear()
@@ -151,6 +157,8 @@ class Toolbox:
                 too_early = "wait_for_yes"
             elif arguments["their_answer"] != "clear_yes" or _NO.search(self._words):
                 too_early = "not_a_yes"
+            elif self._read_again:
+                too_early = "read_back_first"
             arguments = {}  # their_answer was only for this check
         elif name == "set_item" and arguments in self._unusual:
             too_early = "check_quantity"
@@ -164,9 +172,15 @@ class Toolbox:
             return {"status": "failed", "problem": "Nothing was changed. Say you couldn't do it."}
         if name == "read_order":
             self._read_this_turn = True
+            self._read_again = False
         if answer["status"] == "check_quantity":
             self._unusual.append(arguments)
         return answer
+
+
+def _only_the_question(missed: str) -> bool:
+    """He talked over "Confirm kar doon?", but had already heard every product and the total."""
+    return missed.endswith("?") and len(missed.split()) <= 6 and not re.search(r"\d|[.!?।]\s", missed)
 
 
 def _check(name: str, arguments: dict) -> str | None:

@@ -150,6 +150,93 @@ const SCRIPTS = { 0x900: "Hindi", 0x980: "Bengali", 0xa80: "Gujarati", 0xb00: "O
 const SAME_SCRIPT = { Marathi: "Hindi", Assamese: "Bengali" };
 let turn = 0;  // goes up when someone speaks or the call ends, which stops anything older
 let language = "Hindi", shopLanguage = "Hindi", recognition = null, utterances = [];
+let speaking = null;  // what we are saying right now
+let reply = { text: "", reading: false };  // the AI's last reply; reading means it reads the order back
+let cut = null;  // if he interrupted the reply, how many characters of it he had heard
+let alsoSaid = "";  // what the page said by itself since the reply
+let hasSpoken = false;  // he has said something on this call
+
+// Waiting, in milliseconds
+const SLOW_REPLY = 1500, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so say something
+const QUIET = 6000, STILL_QUIET = 10000;  // he says nothing
+const THINKING = 25000;  // he asked for a moment
+const FILLERS = {
+  Hindi: { wait: "जी, एक second।", stock: "एक second जी, stock देख रहा हूँ।", longer: "बस हो गया जी, line पर रहिए।",
+    calm: "आराम से देख लीजिए जी, मैं line पर हूँ।", confirm: "तो जी, order confirm कर दूँ?", hello: "Hello जी?" },
+  English: { wait: "One second, please.", stock: "One second, I'm checking the stock.", longer: "Almost done, please stay on the line.",
+    calm: "Take your time, I'm on the line.", confirm: "So, shall I confirm the order?", hello: "Hello?" },
+};
+let slowTimer = null, quietTimer = null, filler = Promise.resolve();
+let checkedStock = false;  // the AI has used the stock in this turn
+let voiceWaits = 0;  // how often we have waited for Chrome's list of voices
+let microphone = true;  // false once Chrome has failed to listen on this call
+
+// Words that don't need an answer while we are talking. Anything else stops us.
+const wordSet = text => new Set(text.split(" ").map(plain));
+const YES = wordSet("haan han haanji ji yes yeah ok okay theek thik sahi bilkul हां हाँ हा हांजी जी यस ओके ठीक सही बिल्कुल बिलकुल");
+const NODS = wordSet("hmm hm achha accha acha hai right हम्म हम हूं अच्छा है");
+const GO_AHEAD = wordSet("kar do bhej confirm kardo dijiye kijiye कर दो भेज कंफर्म कन्फर्म दीजिए कीजिए");
+const STOP = wordSet("no nahi nahin ruko rukiye ruk wait stop नहीं नही रुको रुकिए रुक");
+// "Ek minute, dekhta hoon" means he is thinking. It needs one of the first group.
+const MOMENT = wordSet("hmm hm minute minutes second ruko rukiye wait dekhta dekhti dekh sochta sochti sochne check think "
+  + "हम्म मिनट मिनिट सेकंड सेकेंड रुको रुकिए रुकना वेट देखता देखती देखने देख सोचता सोचती सोचने सोच चेक");
+const MOMENT_TOO = wordSet("ek do ji haan zara jara main mujhe leta leti loon lun hoon hun de dijiye let me see a one just please hold on "
+  + "एक दो 1 2 जी हां ज़रा जरा मैं मुझे लेता लेती लूं हूं दे दीजिए करता करती प्लीज");
+
+function plain(word) {  // the same word can be typed with different marks
+  return word.toLowerCase().normalize("NFD").replace(/\u093c/g, "").replace(/\u0901/g, "\u0902");
+}
+
+function wordsOf(text) {
+  return plain(text.replace(/(\d),(?=\d)/g, "$1")).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+}
+
+// How a word sounds without its vowels, so that "Saffola" and "सफोला" match.
+const HINDI_SOUNDS = { क: "k", ख: "k", ग: "g", घ: "g", च: "s", छ: "s", ज: "j", झ: "j", ट: "t", ठ: "t", त: "t", थ: "t", ड: "d", ढ: "d",
+  द: "d", ध: "d", न: "n", ण: "n", "ं": "n", प: "p", फ: "f", ब: "b", भ: "b", म: "m", र: "r", ल: "l", व: "v", श: "s", ष: "s", स: "s", ह: "h" };
+const isHindi = word => /[\u0900-\u097f]/.test(word);
+function sound(word) {
+  const letters = isHindi(word) ? [...word].map(letter => HINDI_SOUNDS[letter] ?? "").join("")
+    : word.replace(/ph/g, "f").replace(/ch|sh/g, "s").replace(/([kgtdbj])h/g, "$1").replace(/c(?=[eiy])/g, "s")
+      .replace(/[cq]/g, "k").replace(/x/g, "ks").replace(/z/g, "j").replace(/w/g, "v").replace(/[aeiouy]/g, "");
+  return letters.replace(/(.)\1+/g, "$1");
+}
+function sameWord(a, b) {
+  if (a === b) return true;
+  return isHindi(a) !== isHindi(b) && !/\d/.test(a + b) && sound(a) !== "" && sound(a) === sound(b);
+}
+
+// On loudspeakers the microphone also hears us. `ours` is what we said last.
+function judge(heard, ours, reading) {
+  const words = wordsOf(heard);
+  const fresh = words.filter(word => !ours.some(our => sameWord(word, our)));
+  const matters = fresh.filter(word => !YES.has(word) && !NODS.has(word) && !(reading && GO_AHEAD.has(word)));
+  if (!matters.length) return fresh.some(word => YES.has(word)) ? "yes" : "nothing";
+  if (matters.some(word => STOP.has(word))) return "stop";
+  const echo = words.length - fresh.length;
+  return matters.length === 1 && echo >= 2 ? "nothing" : "stop";  // probably us, with one word heard wrongly
+}
+
+function withoutOurWords(heard, ours) {  // drop three or more words in a row that we had just said
+  const spoken = heard.split(/\s+/).filter(word => wordsOf(word).length);
+  const kept = [];
+  for (let i = 0; i < spoken.length;) {
+    let longest = 0;
+    for (let j = 0; j < ours.length; j++) {
+      let n = 0;
+      while (i + n < spoken.length && j + n < ours.length && sameWord(wordsOf(spoken[i + n]).join(""), ours[j + n])) n++;
+      longest = Math.max(longest, n);
+    }
+    if (longest >= 3) i += longest;
+    else kept.push(spoken[i++]);
+  }
+  return kept.join(" ");
+}
+
+function wantsAMoment(text) {
+  const words = wordsOf(text);
+  return words.some(word => MOMENT.has(word)) && words.every(word => MOMENT.has(word) || MOMENT_TOO.has(word));
+}
 
 function setState(text, look = "") {
   $("state").textContent = text;
@@ -177,9 +264,10 @@ function voiceFor(name) {
   return SAME_SCRIPT[name] ? voiceFor(SAME_SCRIPT[name]) : undefined;
 }
 
-async function speak(text) {
+// Says the text one sentence at a time, and keeps `speaking` up to date for interruptions.
+async function speak(text, isReply = false) {
   const mine = turn;
-  for (let i = 0; i < 20 && !speechSynthesis.getVoices().length; i++) {  // they can load late
+  for (; voiceWaits < 20 && !speechSynthesis.getVoices().length; voiceWaits++) {  // they can load late
     await new Promise(done => setTimeout(done, 100));
   }
   if (mine !== turn) return;
@@ -188,15 +276,22 @@ async function speak(text) {
     line(`Chrome has no ${language} voice, so this reply is only on the screen`, "info");
     return;
   }
-  const sentences = text.replace(/(\d) g\b/g, "$1 gram").replace(/(\d) kg\b/g, "$1 kilo").split(/(?<=[.?!।])\s+/);
+  const sentences = [...text.matchAll(/\S.*?(?:[.?!।](?=\s|$)|$)/gs)];
   utterances = [];  // Chrome can forget a sentence that nothing refers to
-  for (const sentence of sentences) {  // one at a time, because Chrome cuts off long speech
+  let before = [];
+  for (const [i, { 0: sentence, index }] of sentences.entries()) {  // one at a time, because Chrome cuts off long speech
     if (mine !== turn) return;
+    const words = wordsOf(sentence);
+    speaking = { isReply, start: index, ours: [...before, ...words], since: Date.now(),
+      question: i === sentences.length - 1 && sentence.endsWith("?") };
+    before = words;
     await new Promise(done => {
-      const utterance = new SpeechSynthesisUtterance(sentence);
+      const utterance = new SpeechSynthesisUtterance(sentence.replace(/(\d) g\b/g, "$1 gram").replace(/(\d) kg\b/g, "$1 kilo"));
+      const now = speaking;
       utterances.push(utterance);
       if (voice) utterance.voice = voice;
       utterance.lang = voice?.lang ?? LANGUAGES[language];  // without a list, Chrome picks the voice
+      utterance.onstart = () => { now.since = Date.now(); };
       utterance.onend = utterance.onerror = done;
       setTimeout(done, 4000 + sentence.length * 150);  // Chrome sometimes never says it has finished
       speechSynthesis.speak(utterance);
@@ -211,59 +306,164 @@ function stopListening() {
   old?.abort();
 }
 
-function stopVoice() {
+function stopSpeaking() {
+  if (speaking?.isReply) cut = speaking.start;
+  speaking = null;
   turn++;
-  stopListening();
   if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+function stopVoice() {
+  clearTimeout(slowTimer);
+  clearTimeout(quietTimer);
+  stopListening();
+  stopSpeaking();
 }
 
 function hear(quickEnds = 0) {
   const mine = recognition = new Recognition();
   const started = Date.now();
-  let heard = "", timer = null;
+  let heard = "", timer = null, skip = 0, ours = [];
+  mine.early = "";  // a yes he said over the end of our question
   const finish = () => {
     if (mine !== recognition) return;
     stopListening();
-    sendWords(heard);
+    if (wantsAMoment(heard)) giveHimAMoment(heard);
+    else sendWords(heard);
   };
   mine.lang = LANGUAGES[language];
   mine.continuous = true;
   mine.interimResults = true;
   mine.onresult = event => {
     if (mine !== recognition) return;
-    heard = [...event.results].map(result => result[0].transcript.trim()).join(" ").trim();
+    const results = [...event.results];
+    heard = results.slice(skip).map(result => result[0].transcript.trim()).join(" ").trim();
+    if (speaking) {
+      const verdict = judge(heard, speaking.ours, speaking.isReply && reply.reading);
+      if (verdict !== "stop") {
+        // After a read-back, a yes counts only if he said it once the question had begun.
+        if (verdict === "yes" && speaking.question) {
+          mine.early = reply.reading && Date.now() - speaking.since < 700 ? "too early" : heard;
+        }
+        if (results.at(-1)?.isFinal) skip = results.length;
+        heard = "";
+        return;
+      }
+      ours = speaking.ours;
+      stopSpeaking();
+      setState("Listening", "good");
+    }
+    heard = withoutOurWords(heard, ours);
     $("words").value = heard;
     clearTimeout(timer);
+    clearTimeout(quietTimer);
     if (heard) timer = setTimeout(finish, PAUSE);
+    else waitForHim(QUIET);
   };
   mine.onerror = event => {
     if (mine !== recognition || event.error === "no-speech" || event.error === "aborted") return;
     recognition = null;
+    clearTimeout(quietTimer);
     const blocked = ["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error);
     line(blocked ? "Chrome can't use the microphone. Allow it next to the address bar. You can type for now."
       : `Chrome couldn't listen (${event.error}). You can type for now.`, "info");
-    setState("");
+    if (!speaking) setState("");
+    microphone = false;
   };
   mine.onend = () => {  // Chrome stops by itself after a while, so start again
     clearTimeout(timer);
     if (mine !== recognition) return;
     if (heard) return finish();
     const quick = Date.now() - started < 1000 ? quickEnds + 1 : 0;
-    if (quick < 5) return hear(quick);
+    if (quick < 5) {
+      hear(quick);
+      recognition.early = mine.early;
+      return;
+    }
     recognition = null;
+    clearTimeout(quietTimer);
     line("Chrome keeps stopping the microphone. You can type for now.", "info");
-    setState("");
+    if (!speaking) setState("");
+    microphone = false;
   };
-  setState("Listening", "good");
+  if (!speaking) setState("Listening", "good");
   mine.start();
 }
 
-async function talkAloud(text) {
+// Says something while listening for an interruption, then gives him his turn.
+async function talkAloud(text, isReply, quiet = QUIET, nudges = 0) {
   const mine = turn;
-  language = languageOf(text);
   setState("Speaking");
-  await speak(text);
-  if (mine === turn && socket && !$("words").value) hear();
+  speaking = { isReply, start: 0, ours: [], since: Date.now(), question: false };
+  if (microphone) hear();
+  await speak(text, isReply);
+  if (mine !== turn) return;  // he interrupted, typed or hung up
+  speaking = null;
+  const early = recognition?.early;
+  stopListening();
+  if (!socket || $("words").value) return;
+  if (early && early !== "too early") return sendWords(early);
+  if (!microphone) return setState("");
+  hear();  // a fresh start, so that it doesn't include our own voice
+  waitForHim(early ? SLOW_REPLY : quiet, nudges);
+}
+
+// If he says nothing, break the silence: first gently, then by asking the question again.
+function waitForHim(quiet, nudges = 0) {
+  clearTimeout(quietTimer);
+  const phrases = FILLERS[language];
+  const question = reply.text.match(/[^.?!।]*\?\s*$/)?.[0].trim();
+  if (!phrases || !question || nudges > 1) return;  // after a goodbye there is nothing to wait for
+  quietTimer = setTimeout(() => {
+    if (!recognition || $("words").value) return;
+    // A "haan" to these must never be mistaken for a yes to the order, so then we ask about the order.
+    const gentle = !nudges && hasSpoken && !reply.reading;
+    const text = gentle ? phrases.calm : reply.reading ? phrases.confirm : `${phrases.hello} ${question}`;
+    stopListening();
+    sayBetween(text);
+    talkAloud(text, false, STILL_QUIET, gentle ? 1 : 2);
+  }, quiet);
+}
+
+function giveHimAMoment(words) {
+  $("words").value = "";
+  line(words, "you");
+  hasSpoken = true;
+  const phrases = FILLERS[language];
+  if (!phrases) return hear();
+  sayBetween(phrases.calm);
+  talkAloud(phrases.calm, false, THINKING, 1);
+}
+
+function sayBetween(text) {
+  line(text, "ai");
+  alsoSaid = `${alsoSaid} ${text}`.trim();
+}
+
+// If the AI is slow, say so instead of leaving him in silence.
+function coverDelay(longer = false) {
+  clearTimeout(slowTimer);
+  slowTimer = setTimeout(() => {
+    const phrases = FILLERS[language];
+    if (!phrases || !$("waiting")) return;
+    const text = longer ? phrases.longer : checkedStock ? phrases.stock : phrases.wait;
+    line(text, "ai");
+    line("...", "ai").id = "waiting";
+    filler = speak(text).then(() => { speaking = null; });
+    if (!longer) coverDelay(true);
+  }, longer ? VERY_SLOW_REPLY : SLOW_REPLY);
+}
+
+async function sayReply(news) {
+  clearTimeout(slowTimer);
+  const mine = turn;
+  await filler;  // don't cut ourselves off
+  if (mine !== turn) return;
+  language = languageOf(news.text);
+  reply = { text: news.text, reading: news.reading };
+  cut = null;
+  alsoSaid = "";
+  talkAloud(news.text, true);
 }
 
 // Text from the shop or the AI is only ever added as text, never as HTML.
@@ -374,6 +574,11 @@ function call(shopId) {
   const address = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/call/${shopId}`;
   const mine = socket = new WebSocket(`${address}?voice=${$("voice").checked}`);
   $("voice").disabled = true;
+  reply = { text: "", reading: false };
+  cut = null;
+  alsoSaid = "";
+  hasSpoken = false;
+  microphone = true;
   let finished = false;
   mine.onmessage = event => {
     const news = JSON.parse(event.data);
@@ -385,6 +590,7 @@ function call(shopId) {
       wait();
       showShops();
     } else if (news.type === "tool") {
+      if (["set_item", "same_as_last_time", "update_shelf"].includes(news.name)) checkedStock = true;
       line(news.text, "tool");
       line("...", "ai").id = "waiting";
       showOrder(news.order);
@@ -392,8 +598,9 @@ function call(shopId) {
     } else if (news.type === "ai") {
       line(news.text, "ai");
       listen();
-      if ($("voice").checked) talkAloud(news.text);
+      if ($("voice").checked) sayReply(news);
     } else if (news.type === "problem") {
+      clearTimeout(slowTimer);
       setState("");
       const row = line(`${news.text}. `, "info");
       add(row, "button", "Try again").onclick = () => {
@@ -442,7 +649,10 @@ function sendWords(words) {
   $("words").value = "";
   line(words, "you");
   wait();
-  socket.send(JSON.stringify({ type: "say", text: words }));
+  hasSpoken = true;
+  checkedStock = false;
+  socket.send(JSON.stringify({ type: "say", text: words, heard: cut, also_said: alsoSaid }));
+  if ($("voice").checked) coverDelay();
 }
 
 $("say").onsubmit = event => {
@@ -451,6 +661,7 @@ $("say").onsubmit = event => {
 };
 $("words").oninput = () => {  // he is typing this one instead
   stopListening();
+  clearTimeout(quietTimer);
   if ($("voice").checked) setState("Typing");
 };
 $("hangUp").onclick = () => {

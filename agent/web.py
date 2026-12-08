@@ -14,6 +14,7 @@ import sqlite3
 import sys
 from contextlib import suppress
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,7 +39,7 @@ RESULTS = {
 }
 
 
-def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.TODAY) -> FastAPI:
+def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.TODAY, delay: float = 0) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     on_call: set[str] = set()  # shops being called right now, from any browser tab
 
@@ -111,12 +112,12 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
             loop.call_soon_threadsafe(events.put_nowait, {"type": kind, **details})
 
         def on_tool(use: ToolUse) -> None:
-            show("tool", text=describe(use).strip(), order=talk.call.current_order(), notes=talk.call.notes)
+            show("tool", name=use.name, text=describe(use).strip(), order=talk.call.current_order(), notes=talk.call.notes)
 
         call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
             data = store.update(workbook, today)
-            ai = None if use_gemini else PracticeAI(data, shop_id, voice)
+            ai = None if use_gemini else PracticeAI(data, shop_id, voice, delay)
             talk = Conversation(data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool, voice=voice)
         except (AIUnavailable, ValueError, sqlite3.Error) as error:
             await socket.send_json({"type": "refused", "text": str(error)})
@@ -125,7 +126,9 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
 
         def reply_to(step) -> dict | None:
             try:
-                return {"type": "ai", "text": step().text}
+                reply = step()
+                reading = any(use.name == "read_order" and use.answer["status"] == "ok" for use in reply.tools)
+                return {"type": "ai", "text": reply.text, "reading": reading}
             except CallEnded:
                 return None
             except AIUnavailable as error:
@@ -152,9 +155,12 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
             while (message := await socket.receive_json()).get("type") != "hang_up":
                 if not turn.done():
                     continue  # the page waits for the reply before sending more
-                words = str(message.get("text", "")).strip()[:1000]
+                words = " ".join(str(message.get("text", "")).split())[:1000]
                 if message.get("type") == "say" and words:
-                    turn = asyncio.create_task(take_turn(lambda words=words: talk.say(words)))
+                    heard = message.get("heard")  # only if he interrupted
+                    heard = heard if type(heard) is int else None
+                    also_said = " ".join(str(message.get("also_said") or "").split())[:500]
+                    turn = asyncio.create_task(take_turn(partial(talk.say, words, heard, also_said)))
                 elif message.get("type") == "try_again":
                     turn = asyncio.create_task(take_turn(talk.try_again))
             talk.hang_up()
@@ -187,6 +193,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m agent.web", description="Open the call page.")
     parser.add_argument("--gemini", action="store_true", help="use the real AI, which uses your Gemini limit")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--delay", type=float, default=0, help="seconds the practice AI takes to answer, to try a slow call")
     options = parser.parse_args(arguments)
     logs.start(live_mode=True)
     try:
@@ -198,7 +205,7 @@ def main(arguments: list[str] | None = None) -> int:
     print(f"Call page: http://127.0.0.1:{options.port}  ({'Gemini' if options.gemini else 'practice AI'}, Ctrl+C stops it)")
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     # Only this computer can open it.
-    uvicorn.run(create_app(workbook, options.gemini), host="127.0.0.1", port=options.port, log_level="warning")
+    uvicorn.run(create_app(workbook, options.gemini, delay=options.delay), host="127.0.0.1", port=options.port, log_level="warning")
     return 0
 
 

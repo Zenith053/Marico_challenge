@@ -64,19 +64,28 @@ class Conversation:
         """The AI's greeting."""
         return self._send(PICKED_UP)
 
-    def say(self, words: str) -> Reply:
+    def say(self, words: str, heard: int | None = None, also_said: str = "") -> Reply:
         """The AI's reply to the shopkeeper.
 
+        If he interrupted, `heard` is how many characters of the last reply had been said for
+        certain. `also_said` is what the page said by itself to fill a silence.
         If this raises AIUnavailable, nothing is lost: use `try_again`, or `say` something else.
         """
         if self._store and not self._answered:
             self._store.answered(self.call.call_id)
             self._answered = True
-        return self._send(words)
+        missed = "" if heard is None else self._reply.text[max(0, heard) :].strip()
+        notes = ""
+        if missed:
+            logs.call_event(self.call.call_id, "interrupted", missed_characters=len(missed))
+            notes += f'(They interrupted you. They may not have heard this: "{missed}")\n'
+        if also_said:
+            notes += f'(They were quiet, so you also said: "{also_said}")\n'
+        return self._send(words, missed, notes)
 
-    def _send(self, words: str) -> Reply:
-        self._toolbox.shopkeeper_spoke(words)
-        self._history.append(gemini.said(words))
+    def _send(self, words: str, missed: str = "", notes: str = "") -> Reply:
+        self._toolbox.shopkeeper_spoke(words, missed)
+        self._history.append(gemini.said(notes + words))
         self._reply = Reply()
         return self.try_again()
 

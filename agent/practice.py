@@ -7,6 +7,7 @@ same way. It says nothing about how good the real conversation is.
 
 import json
 import re
+import time
 import unicodedata
 
 from agent.gemini import Answer, ToolRequest
@@ -15,6 +16,7 @@ from sales_brain.products import Match, search
 from sales_brain.suggest import plan
 
 _YES = re.compile(r"\b(haa?n|ji|yes|ok|okay|theek|thik|confirm|kar do|bhej do|done)\b", re.I)
+_SEND = re.compile(r"\b(bhej|kar do|ok|okay)\b", re.I)
 _NO = re.compile(r"\b(nahi|nahin|no|nope|rehne|mat)\b", re.I)
 _ENOUGH = re.compile(r"\b(bas|that'?s all|itna hi|ho gaya)\b", re.I)
 # A number of pieces. Not a size, so "500 ml" and the 500 in "500 wala" don't count.
@@ -87,7 +89,9 @@ def to_english_letters(words: str) -> str:
 
 
 class PracticeAI:
-    def __init__(self, data: Data, retailer_id: str, voice: bool = False):
+    def __init__(self, data: Data, retailer_id: str, voice: bool = False, delay: float = 0):
+        """`delay` is how many seconds each answer takes, to see what a slow AI feels like."""
+        self._delay = delay
         self._script = 1 if voice else 0
         self._data = data
         self._shop = data.retailers[retailer_id]
@@ -101,6 +105,7 @@ class PracticeAI:
         self._number = 0
 
     def answer(self, history: list[dict]) -> Answer:
+        time.sleep(self._delay)
         last = history[-1]
         if last["type"] == "function_result":
             results = []
@@ -109,15 +114,19 @@ class PracticeAI:
                     break
                 results.insert(0, (step["name"], json.loads(step["result"][0]["text"])))
             return self._after_tools(results)
-        return self._after_words(to_english_letters(last["content"][0]["text"]))
+        notes, _, words = last["content"][0]["text"].rpartition("\n")
+        return self._after_words(to_english_letters(words), "interrupted" in notes)
 
-    def _after_words(self, words: str) -> Answer:
+    def _after_words(self, words: str, interrupted: bool) -> Answer:
         if not self._greeted:
             self._greeted = True
             return _say(self._phrase("hello", shop=self._shop.name))
         read, self._read = self._read, False
 
+        offered = (self._about, self._offer)
         items, unclear = self._items(words)
+        if interrupted and offered[1] and offered[0] not in [self._about, *(item[0] for item in items)]:
+            self._to_suggest.insert(0, offered)  # he may not have heard it, so suggest it again later
         if items:
             return self._use(*[("set_item", {"sku": p.sku, "quantity": n, "unit": unit}) for p, n, unit in items])
         if unclear:
@@ -131,6 +140,10 @@ class PracticeAI:
         if _YES.search(words):
             if read:
                 return self._use(("confirm_order", {"their_answer": "clear_yes"}))
+            if interrupted and self._offer and not _SEND.search(words):  # "haan bolo" only means "go on"
+                self._to_suggest.insert(0, offered)
+                self._about = None
+                return self._next()
             if self._about and self._offer:
                 return self._use(("set_item", {"sku": self._about.sku, "quantity": self._offer, "unit": "piece"}))
             return self._next()

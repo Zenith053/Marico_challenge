@@ -47,8 +47,8 @@ class Phone:
                 assert news["type"] == "started", news
         return news["text"]
 
-    def say(self, text):
-        self.socket.send_json({"type": "say", "text": text})
+    def say(self, text, **details):
+        self.socket.send_json({"type": "say", "text": text, **details})
         return self.hear()
 
     def hang_up(self):
@@ -109,6 +109,37 @@ def test_a_voice_call_in_hindi_script(page):
         phone.say("बस")
         phone.say("हां ठीक है")
         assert phone.hang_up()["order"]["total_inr"] == 2480
+
+
+def test_a_product_he_talked_over_is_suggested_again(page):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        first = phone.say("haan bolo")
+        assert "khatam hone wala hoga" in first
+        assert phone.say("haan bolo", heard=0) == first and phone.tools == []
+        assert first in phone.say("Saffola Honey 4", heard=0)
+        assert first not in phone.say("Saffola Honey 6")
+
+
+def test_a_read_back_he_talked_over_is_read_again(page):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        phone.say("Parachute 500 ml 10")
+        read = phone.say("bas")
+        assert phone.say("haan bhej do", heard=0) == read
+        assert phone.tools[-1]["order"]["status"] == "taking"
+        phone.say("haan bhej do", heard=read.index("Confirm"))
+        assert phone.tools[-1]["order"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("heard", ["5", -3, 10**9, None, True, [1]])
+def test_odd_messages_do_not_end_the_call(page, heard):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        assert phone.say("haan bolo", heard=heard, also_said=None)
 
 
 def test_hindi_script_to_english_letters():
