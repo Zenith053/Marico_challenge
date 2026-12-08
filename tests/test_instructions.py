@@ -31,7 +31,14 @@ def test_friends_provisions_gets_its_own_suggestions(data):
 
 
 def test_the_rules_come_first_and_are_the_same_for_every_shop(data):
-    assert all(instructions.for_shop(data, shop).startswith(instructions.RULES) for shop in callable_shops(data))
+    assert all(instructions.for_shop(data, shop).startswith(instructions.rules()) for shop in callable_shops(data))
+
+
+def test_a_voice_call_is_written_in_its_own_script(data):
+    typed, spoken = (instructions.for_shop(data, "R003", voice=voice) for voice in (False, True))
+    assert "in English letters, for example" in typed and "Devanagari" not in typed
+    assert "Hindi in\n  Devanagari" in spoken and "in English letters, for example" not in spoken
+    assert "{writing}" not in typed + spoken
 
 
 def test_every_product_is_listed_with_this_shops_price_and_stock(data):
@@ -46,7 +53,7 @@ def test_every_product_is_listed_with_this_shops_price_and_stock(data):
 def test_internal_reasons_and_other_shops_are_left_out(data):
     names = {shop.name for shop in data.retailers.values()}
     for shop in callable_shops(data):
-        brief = instructions.for_shop(data, shop).removeprefix(instructions.RULES)
+        brief = instructions.for_shop(data, shop).removeprefix(instructions.rules())
         assert "hint" not in brief and "fair share" not in brief
         assert data.retailers[shop].contact_id not in brief
         others = names - {data.retailers[shop].name}

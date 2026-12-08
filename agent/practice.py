@@ -7,6 +7,7 @@ same way. It says nothing about how good the real conversation is.
 
 import json
 import re
+import unicodedata
 
 from agent.gemini import Answer, ToolRequest
 from sales_brain.data import Data, Product
@@ -23,8 +24,71 @@ _QUANTITY = re.compile(
 )
 
 
+# What it says: typed in English letters, and in Hindi script for the computer voice.
+_PHRASES = {
+    "hello": (
+        "Namaste ji, main Marico se bol raha hoon. Kya meri baat {shop} se ho rahi hai?",
+        "नमस्ते जी, मैं Marico से बोल रहा हूँ। क्या मेरी बात {shop} से हो रही है?",
+    ),
+    "not_placed": ("Theek hai ji, order nahi bheja. Kya badalna hai?", "ठीक है जी, order नहीं भेजा। क्या बदलना है?"),
+    "unclear": (
+        "Maaf kijiye, samajh nahi aaya. Product aur kitne piece, bataiye?",
+        "माफ़ कीजिए, समझ नहीं आया। Product और कितने piece, बताइए?",
+    ),
+    "which": ("Kaunsa chahiye ji, {choices}?", "कौन सा चाहिए जी, {choices}?"),
+    "or": (" ya ", " या "),
+    "how_many": ("{product}, kitne piece bhej doon?", "{product}, कितने piece भेज दूँ?"),
+    "no_order": ("Theek hai ji, abhi koi order nahi. Dhanyavaad, namaste!", "ठीक है जी, अभी कोई order नहीं। धन्यवाद, नमस्ते!"),
+    "item": ("{product} ke {units} piece", "{product} के {units} piece"),
+    "read": ("Aapka order: {items}. Total {total} rupaye. Confirm kar doon?", "आपका order: {items}। Total {total} रुपये। Confirm कर दूँ?"),
+    "placed": ("Shukriya ji, order confirm ho gaya. Namaste!", "शुक्रिया जी, order confirm हो गया। नमस्ते!"),
+    "change": ("Kya badalna hai ji?", "क्या बदलना है जी?"),
+    "ask_pieces": ("{product} kitne piece chahiye ji? Box ka size mujhe nahi pata.", "{product} कितने piece चाहिए जी? Box का size मुझे नहीं पता।"),
+    "out_of_stock": ("{product} abhi stock mein nahi hai.", "{product} अभी stock में नहीं है।"),
+    "not_enough_stock": ("{product} ke sirf {units} piece hain. Kitne bhej doon?", "{product} के सिर्फ़ {units} piece हैं। कितने भेज दूँ?"),
+    "check_quantity": ("{product} ke {units} piece, sahi hai?", "{product} के {units} piece, सही है?"),
+    "added": ("{product} ke {units} piece likh diye.", "{product} के {units} piece लिख दिए।"),
+    "removed": ("{product} hata diya.", "{product} हटा दिया।"),
+    "suggest": ("{product} khatam hone wala hoga, {units} bhej doon?", "{product} ख़त्म होने वाला होगा, {units} भेज दूँ?"),
+    "more": ("Aur kuch chahiye ji, ya bas?", "और कुछ चाहिए जी, या बस?"),
+}
+
+# Chrome writes what it hears in Hindi script. These are the words the rules above and the
+# product search need. Gemini needs none of this.
+_HINDI = {
+    "haan": "हां हाँ हा", "ji": "जी", "nahi": "नहीं नही", "bas": "बस", "theek": "ठीक", "rehne": "रहने", "mat": "मत",
+    "kar": "कर", "do": "दो", "bhej": "भेज", "aur": "और", "confirm": "कंफर्म कन्फर्म कंफ़र्म", "ok": "ओके",
+    "ho": "हो", "gaya": "गया", "itna": "इतना", "hi": "ही", "wala": "वाला वाली वाले",
+    "parachute": "पैराशूट पेराशूट पैराशुट पाराशूट", "saffola": "सफोला सफ़ोला सैफोला साफोला", "gold": "गोल्ड",
+    "oats": "ओट्स ओट", "masala": "मसाला", "honey": "हनी शहद", "active": "एक्टिव", "peanut": "पीनट", "butter": "बटर",
+    "nihar": "निहार", "livon": "लिवोन लिवॉन लीवोन", "serum": "सीरम", "set": "सेट", "wet": "वेट", "gel": "जेल",
+    "hair": "हेयर", "cream": "क्रीम", "deodorant": "डियो डिओ डियोडरेंट डिओडरेंट", "jasmine": "जैस्मिन जैस्मीन",
+    "aloe": "एलो", "vera": "वेरा", "coconut": "नारियल कोकोनट", "oil": "तेल ऑयल",
+    "ml": "एमएल मिली", "litre": "लीटर लिटर", "kg": "किलो केजी", "gram": "ग्राम",
+    "piece": "पीस", "box": "बॉक्स डिब्बा डिब्बे पेटी", "dozen": "दर्जन", "bottle": "बोतल", "packet": "पैकेट",
+    "1": "एक", "3": "तीन", "4": "चार", "5": "पांच पाँच", "6": "छह छः छे", "7": "सात", "8": "आठ", "9": "नौ", "10": "दस",
+    "11": "ग्यारह", "12": "बारह", "15": "पंद्रह", "20": "बीस", "25": "पच्चीस", "50": "पचास", "100": "सौ",
+}
+
+
+def _plain(word: str) -> str:
+    """The same word can be typed with different marks, so remove the ones that vary."""
+    return unicodedata.normalize("NFD", word).replace("\u093c", "").replace("\u0901", "\u0902")
+
+
+_TO_ENGLISH = {_plain(word): english for english, words in _HINDI.items() for word in words.split()}
+
+
+def to_english_letters(words: str) -> str:
+    """Change Hindi script to English letters. Words we don't need are left out."""
+    words = re.sub(r"दो(?=\s+(?:पीस|बॉक्स|दर्जन|बोतल|पैकेट|लीटर|किलो))", "2", words)  # "two", not "give"
+    words = re.sub(r"[०-९]", lambda digit: str(int(digit[0])), words)
+    return re.sub(r"[\u0900-\u0963\u0970-\u097f]+", lambda word: _TO_ENGLISH.get(_plain(word[0]), ""), words)
+
+
 class PracticeAI:
-    def __init__(self, data: Data, retailer_id: str):
+    def __init__(self, data: Data, retailer_id: str, voice: bool = False):
+        self._script = 1 if voice else 0
         self._data = data
         self._shop = data.retailers[retailer_id]
         result = plan(data, retailer_id)
@@ -45,12 +109,12 @@ class PracticeAI:
                     break
                 results.insert(0, (step["name"], json.loads(step["result"][0]["text"])))
             return self._after_tools(results)
-        return self._after_words(last["content"][0]["text"])
+        return self._after_words(to_english_letters(last["content"][0]["text"]))
 
     def _after_words(self, words: str) -> Answer:
         if not self._greeted:
             self._greeted = True
-            return _say(f"Namaste ji, main Marico se bol raha hoon. Kya meri baat {self._shop.name} se ho rahi hai?")
+            return _say(self._phrase("hello", shop=self._shop.name))
         read, self._read = self._read, False
 
         items, unclear = self._items(words)
@@ -62,7 +126,7 @@ class PracticeAI:
             return self._use(("read_order", {}))
         if _NO.search(words):
             if read:
-                return _say("Theek hai ji, order nahi bheja. Kya badalna hai?")
+                return _say(self._phrase("not_placed"))
             return self._next()
         if _YES.search(words):
             if read:
@@ -70,7 +134,7 @@ class PracticeAI:
             if self._about and self._offer:
                 return self._use(("set_item", {"sku": self._about.sku, "quantity": self._offer, "unit": "piece"}))
             return self._next()
-        return self._next() if self._about is None else _say("Maaf kijiye, samajh nahi aaya. Product aur kitne piece, bataiye?")
+        return self._next() if self._about is None else _say(self._phrase("unclear"))
 
     def _items(self, words: str) -> tuple[list[tuple[Product, int, str]], str | None]:
         """What he ordered, or what to ask if it isn't clear."""
@@ -85,11 +149,11 @@ class PracticeAI:
             if not products and quantity and self._about:
                 products = [self._about]
             if len(products) > 1:
-                sizes = " ya ".join(f"{p.name} {p.pack_size}" for p in products[:3])
-                return [], f"Kaunsa chahiye ji, {sizes}?"
+                choices = self._phrase("or").join(f"{p.name} {p.pack_size}" for p in products[:3])
+                return [], self._phrase("which", choices=choices)
             if products and not quantity:
                 self._about, self._offer = products[0], 0
-                return [], f"{products[0].name} {products[0].pack_size}, kitne piece bhej doon?"
+                return [], self._phrase("how_many", product=f"{products[0].name} {products[0].pack_size}")
             if products:
                 self._about = products[0]
                 items.append((products[0], int(quantity[1]), (quantity[2] or "piece").lower().replace("pcs", "piece")))
@@ -99,28 +163,27 @@ class PracticeAI:
         name, result = results[-1]
         if name == "read_order":
             if result["status"] == "empty":
-                return _say("Theek hai ji, abhi koi order nahi. Dhanyavaad, namaste!")
+                return _say(self._phrase("no_order"))
             self._read = True
-            items = ", ".join(f"{i['product']} {i['pack_size']} ke {i['units']} piece" for i in result["items"])
-            return _say(f"Aapka order: {items}. Total {result['total_inr']:,} rupaye. Confirm kar doon?")
+            items = ", ".join(
+                self._phrase("item", product=f"{i['product']} {i['pack_size']}", units=i["units"]) for i in result["items"]
+            )
+            return _say(self._phrase("read", items=items, total=f"{result['total_inr']:,}"))
         if name == "confirm_order":
             if result["status"] == "ok":
-                return _say("Shukriya ji, order confirm ho gaya. Namaste!")
-            return self._use(("read_order", {})) if result["status"] == "read_back_first" else _say("Kya badalna hai ji?")
+                return _say(self._phrase("placed"))
+            if result["status"] == "read_back_first":
+                return self._use(("read_order", {}))
+            return _say(self._phrase("change"))
 
         said = []
         for _, item in results:
             product = f"{item.get('product', '')} {item.get('pack_size', '')}".strip()
-            problem = {
-                "ask_pieces": f"{product} kitne piece chahiye ji? Box ka size mujhe nahi pata.",
-                "out_of_stock": f"{product} abhi stock mein nahi hai.",
-                "not_enough_stock": f"{product} ke sirf {item.get('available_units')} piece hain. Kitne bhej doon?",
-                "check_quantity": f"{product} ke {item.get('heard_units')} piece, sahi hai?",
-            }.get(item["status"])
-            if problem:
+            if item["status"] in ("ask_pieces", "out_of_stock", "not_enough_stock", "check_quantity"):
                 self._offer = item.get("heard_units", 0)
-                return _say(" ".join([*said, problem]))
-            said.append(f"{product} ke {item['units']} piece likh diye." if item.get("units") else f"{product} hata diya.")
+                units = item.get("heard_units", item.get("available_units"))
+                return _say(" ".join([*said, self._phrase(item["status"], product=product, units=units)]))
+            said.append(self._phrase("added" if item.get("units") else "removed", product=product, units=item.get("units")))
         return self._next(" ".join(said))
 
     def _next(self, before: str = "") -> Answer:
@@ -130,9 +193,13 @@ class PracticeAI:
             if self._about and product.sku == self._about.sku:
                 continue
             self._about, self._offer = product, units
-            return _say(f"{before} {product.name} {product.pack_size} khatam hone wala hoga, {units} bhej doon?".strip())
+            suggestion = self._phrase("suggest", product=f"{product.name} {product.pack_size}", units=units)
+            return _say(f"{before} {suggestion}".strip())
         self._about, self._offer = None, 0
-        return _say(f"{before} Aur kuch chahiye ji, ya bas?".strip())
+        return _say(f"{before} {self._phrase('more')}".strip())
+
+    def _phrase(self, name: str, **details) -> str:
+        return _PHRASES[name][self._script].format(**details)
 
     def _use(self, *requests: tuple[str, dict]) -> Answer:
         made = []

@@ -44,11 +44,12 @@ class Conversation:
         ai=None,
         store: Store | None = None,
         on_tool: Callable[[ToolUse], None] | None = None,
+        voice: bool = False,
     ):
         """Without a `store`, nothing is remembered after the call. `on_tool` hears about each
         tool as soon as it has run, so that a screen can follow the order live."""
         self.call = LiveCall(data, retailer_id, call_id, today, store)
-        self._ai = ai or gemini.Gemini(instructions.for_shop(data, retailer_id, today), DECLARATIONS)
+        self._ai = ai or gemini.Gemini(instructions.for_shop(data, retailer_id, today, voice), DECLARATIONS)
         self._toolbox = Toolbox(self.call)
         self._history: list[dict] = []
         self._reply = Reply()

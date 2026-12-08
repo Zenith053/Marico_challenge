@@ -32,11 +32,13 @@ The AI is Gemini 3.5 Flash-Lite. Its key goes in `.env` as `GEMINI_API_KEY`, whi
 | Step | What we build | How to check it | Status |
 |---|---|---|---|
 | 1. Call page | Today's shops, the conversation and the live order | `python -m agent.web`, then open http://127.0.0.1:8000 | **Done** |
-| 2. Speak and listen | Talk to the agent instead of typing | Place an order by voice | **Next** |
-| 3. Phone behaviour | Interruptions, silence and unclear speech | Interrupt the agent and it stops talking | |
+| 2. Speak and listen | Talk to the agent instead of typing | Tick "Talk instead of typing" and place an order by voice | Built, not yet tried with a real microphone |
+| 3. Phone behaviour | Interruptions, silence and unclear speech | Interrupt the agent and it stops talking | **Next** |
 | 4. Real AI by voice | The same page with Gemini | `python -m agent.web --gemini` | |
 
-The page uses a practice AI by default. It follows fixed rules, sends nothing to Google and understands only simple orders. Its calls are saved in the database like any others.
+The page uses a practice AI by default. It follows fixed rules, doesn't use Gemini and understands only simple orders. Its calls are saved in the database like any others.
+
+Voice uses Chrome's built-in speech, which may send speech to Google. Chrome has Hindi and English voices but none for our other languages, so those need another speech service.
 
 ### The database
 

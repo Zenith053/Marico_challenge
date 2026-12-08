@@ -1,7 +1,10 @@
 """The call page: today's shops, the live conversation, and the order as it fills in.
 
-Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice AI, which sends
-nothing to Google. Run `python -m agent.web --gemini` to talk to the real AI.
+Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice AI, which doesn't
+use Gemini. Run `python -m agent.web --gemini` to talk to the real AI.
+
+With "Talk instead of typing", Chrome turns speech into text and back. It may use Google's servers
+for both, even with the practice AI.
 """
 
 import argparse
@@ -74,7 +77,7 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
         }
 
     @app.websocket("/api/call/{shop_id}")
-    async def call(socket: WebSocket, shop_id: str) -> None:
+    async def call(socket: WebSocket, shop_id: str, voice: bool = False) -> None:
         # Other websites open in the same browser must not be able to start calls.
         if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
             await socket.close(code=1008)
@@ -93,14 +96,14 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
         on_call.add(shop_id)
         store = Store(workbook)
         try:
-            await _run_call(socket, shop_id, store)
+            await _run_call(socket, shop_id, store, voice)
         except WebSocketDisconnect:
             pass  # he closed the page
         finally:
             on_call.discard(shop_id)
             store.close()
 
-    async def _run_call(socket: WebSocket, shop_id: str, store: Store) -> None:
+    async def _run_call(socket: WebSocket, shop_id: str, store: Store, voice: bool) -> None:
         loop, events = asyncio.get_running_loop(), asyncio.Queue()
 
         def show(kind: str, **details) -> None:
@@ -113,8 +116,8 @@ def create_app(workbook: Data, use_gemini: bool = False, today: date = settings.
         call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
             data = store.update(workbook, today)
-            ai = None if use_gemini else PracticeAI(data, shop_id)
-            talk = Conversation(data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool)
+            ai = None if use_gemini else PracticeAI(data, shop_id, voice)
+            talk = Conversation(data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool, voice=voice)
         except (AIUnavailable, ValueError, sqlite3.Error) as error:
             await socket.send_json({"type": "refused", "text": str(error)})
             await socket.close()

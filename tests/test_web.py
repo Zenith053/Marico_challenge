@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from agent import gemini, web
+from agent.practice import to_english_letters
 from sales_brain import settings
 from sales_brain.data import load
 from sales_brain.store import Store
@@ -93,6 +94,27 @@ def test_the_order_updates_live_until_it_is_confirmed(page, workbook):
     assert row(page, "R003") | {"note": ""} == row(page, "R003") | {"state": "ordered", "note": ""}
     assert row(page, "R003")["note"] == "Ordered ₹2,840"
     assert Store(workbook).stock("D001", "P001") == 124
+
+
+def test_a_voice_call_in_hindi_script(page):
+    with page.websocket_connect("/api/call/R003?voice=1", headers=ORIGIN) as socket:
+        phone = Phone(socket)
+        assert phone.hear().startswith("नमस्ते जी, मैं Marico से")
+        phone.say("हाँ बोलो")
+        assert "के 10 piece लिख दिए" in phone.say("पैराशूट 500 एमएल दस भेज दो और सफ़ोला हनी चार पीस")
+        assert phone.tools[-1]["order"]["total_inr"] == 2480
+        phone.say("बस")
+        phone.say("नहीं")
+        assert phone.tools == []
+        phone.say("बस")
+        phone.say("हां ठीक है")
+        assert phone.hang_up()["order"]["total_inr"] == 2480
+
+
+def test_hindi_script_to_english_letters():
+    assert to_english_letters("भेज दो").split() == ["bhej", "do"]
+    assert to_english_letters("दो पीस").split() == ["2", "piece"]
+    assert to_english_letters("Parachute १० सुनिए").split() == ["Parachute", "10"]
 
 
 def test_a_no_at_the_end_places_nothing(page, workbook):

@@ -20,6 +20,8 @@
     color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
   header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
     border-bottom: 1px solid var(--line); }
+  header { flex-wrap: wrap; }
+  #voiceLabel { margin-left: auto; }
   h1 { font-size: 17px; margin: 0; }
   h2 { font-size: 14px; margin: 0; }
   .soft { color: var(--soft); font-size: 13px; }
@@ -37,6 +39,7 @@
   :focus-visible { outline: 2px solid var(--main); outline-offset: 1px; }
   .badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--page); color: var(--soft); white-space: nowrap; }
   .badge.good { background: var(--tint); color: var(--main); }
+  .right { display: flex; align-items: center; gap: 10px; }
   .badge.wait { background: var(--warn-tint); color: var(--warn); }
 
   #shops { list-style: none; margin: 0; padding: 0; }
@@ -82,6 +85,8 @@
   <h1>Marico calls</h1>
   <span class="soft" id="day"></span>
   <span class="badge" id="ai"></span>
+  <label id="voiceLabel"><input type="checkbox" id="voice"> Talk instead of typing
+    <span class="soft" id="voiceNote">Chrome may send speech to Google</span></label>
 </header>
 <main>
   <section id="calls" aria-label="Shops to call">
@@ -96,7 +101,8 @@
   <section aria-label="Conversation">
     <div class="top">
       <div><h2 id="who">No call yet</h2><span class="soft" id="where">Choose a shop and press Call</span></div>
-      <button class="stop" id="hangUp" hidden>Hang up</button>
+      <div class="right"><span class="badge" id="state" role="status" hidden></span>
+        <button class="stop" id="hangUp" hidden>Hang up</button></div>
     </div>
     <div class="scroll" id="talkBox"><div id="talk" aria-live="polite"></div></div>
     <form id="say">
@@ -129,7 +135,136 @@ const KINDS = {
   callback: "Call back", complaint: "Complaint", human_request: "Wants a person", do_not_call: "Don't call again",
   wrong_number: "Wrong number", not_interested: "No order today", request: "Request", market_news: "Market news",
 };
-let socket = null, units = {}, order = null;
+let socket = null, units = {}, order = null, practice = true;
+
+// Voice. Chrome turns speech into text and text into speech.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const PAUSE = 1200;  // milliseconds of silence that mean he has finished
+const LANGUAGES = {
+  Hindi: "hi-IN", Marathi: "mr-IN", Bengali: "bn-IN", Assamese: "as-IN", Gujarati: "gu-IN", Odia: "or-IN",
+  Tamil: "ta-IN", Telugu: "te-IN", Kannada: "kn-IN", Malayalam: "ml-IN", English: "en-IN",
+};
+// The first letter of each script's range, in Unicode order. Each range has 128 letters.
+const SCRIPTS = { 0x900: "Hindi", 0x980: "Bengali", 0xa80: "Gujarati", 0xb00: "Odia", 0xb80: "Tamil",
+  0xc00: "Telugu", 0xc80: "Kannada", 0xd00: "Malayalam" };
+const SAME_SCRIPT = { Marathi: "Hindi", Assamese: "Bengali" };
+let turn = 0;  // goes up when someone speaks or the call ends, which stops anything older
+let language = "Hindi", shopLanguage = "Hindi", recognition = null, utterances = [];
+
+function setState(text, look = "") {
+  $("state").textContent = text;
+  $("state").className = `badge ${look}`;
+  $("state").hidden = !text;
+}
+
+function languageOf(text) {
+  // Product names are in English letters in every language, so a little Hindi script means Hindi.
+  const counts = {};
+  for (const letter of text) {
+    const script = SCRIPTS[letter.codePointAt(0) & ~0x7f];
+    if (script) counts[script] = (counts[script] ?? 0) + 1;
+  }
+  const script = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+  if (!script) return "English";
+  return !practice && SAME_SCRIPT[shopLanguage] === script ? shopLanguage : script;
+}
+
+function voiceFor(name) {
+  const voices = speechSynthesis.getVoices();
+  const exact = voices.find(v => v.lang.replace("_", "-") === LANGUAGES[name]);
+  if (exact) return exact;
+  if (name === "English") return voices.find(v => v.lang === "en-GB") ?? voices.find(v => v.lang.startsWith("en"));
+  return SAME_SCRIPT[name] ? voiceFor(SAME_SCRIPT[name]) : undefined;
+}
+
+async function speak(text) {
+  const mine = turn;
+  for (let i = 0; i < 20 && !speechSynthesis.getVoices().length; i++) {  // they can load late
+    await new Promise(done => setTimeout(done, 100));
+  }
+  if (mine !== turn) return;
+  const voice = voiceFor(language);
+  if (!voice && speechSynthesis.getVoices().length) {
+    line(`Chrome has no ${language} voice, so this reply is only on the screen`, "info");
+    return;
+  }
+  const sentences = text.replace(/(\d) g\b/g, "$1 gram").replace(/(\d) kg\b/g, "$1 kilo").split(/(?<=[.?!।])\s+/);
+  utterances = [];  // Chrome can forget a sentence that nothing refers to
+  for (const sentence of sentences) {  // one at a time, because Chrome cuts off long speech
+    if (mine !== turn) return;
+    await new Promise(done => {
+      const utterance = new SpeechSynthesisUtterance(sentence);
+      utterances.push(utterance);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang ?? LANGUAGES[language];  // without a list, Chrome picks the voice
+      utterance.onend = utterance.onerror = done;
+      setTimeout(done, 4000 + sentence.length * 150);  // Chrome sometimes never says it has finished
+      speechSynthesis.speak(utterance);
+    });
+  }
+  if (mine === turn) speechSynthesis.cancel();
+}
+
+function stopListening() {
+  const old = recognition;
+  recognition = null;
+  old?.abort();
+}
+
+function stopVoice() {
+  turn++;
+  stopListening();
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+function hear(quickEnds = 0) {
+  const mine = recognition = new Recognition();
+  const started = Date.now();
+  let heard = "", timer = null;
+  const finish = () => {
+    if (mine !== recognition) return;
+    stopListening();
+    sendWords(heard);
+  };
+  mine.lang = LANGUAGES[language];
+  mine.continuous = true;
+  mine.interimResults = true;
+  mine.onresult = event => {
+    if (mine !== recognition) return;
+    heard = [...event.results].map(result => result[0].transcript.trim()).join(" ").trim();
+    $("words").value = heard;
+    clearTimeout(timer);
+    if (heard) timer = setTimeout(finish, PAUSE);
+  };
+  mine.onerror = event => {
+    if (mine !== recognition || event.error === "no-speech" || event.error === "aborted") return;
+    recognition = null;
+    const blocked = ["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error);
+    line(blocked ? "Chrome can't use the microphone. Allow it next to the address bar. You can type for now."
+      : `Chrome couldn't listen (${event.error}). You can type for now.`, "info");
+    setState("");
+  };
+  mine.onend = () => {  // Chrome stops by itself after a while, so start again
+    clearTimeout(timer);
+    if (mine !== recognition) return;
+    if (heard) return finish();
+    const quick = Date.now() - started < 1000 ? quickEnds + 1 : 0;
+    if (quick < 5) return hear(quick);
+    recognition = null;
+    line("Chrome keeps stopping the microphone. You can type for now.", "info");
+    setState("");
+  };
+  setState("Listening", "good");
+  mine.start();
+}
+
+async function talkAloud(text) {
+  const mine = turn;
+  language = languageOf(text);
+  setState("Speaking");
+  await speak(text);
+  if (mine === turn && socket && !$("words").value) hear();
+}
 
 // Text from the shop or the AI is only ever added as text, never as HTML.
 function add(parent, tag, text = "", className = "") {
@@ -151,7 +286,8 @@ async function showShops() {
     return;
   }
   $("day").textContent = list.day;
-  $("ai").textContent = list.ai === "gemini" ? "Gemini" : "Practice AI, nothing is sent to Google";
+  practice = list.ai !== "gemini";
+  $("ai").textContent = list.ai === "gemini" ? "Gemini" : "Practice AI, not Gemini";
   const finished = list.today.filter(s => s.state === "ordered" || s.state === "done").length;
   $("count").textContent = `${finished} of ${list.today.length} done`;
 
@@ -220,6 +356,7 @@ function line(text, className) {
 function wait() {  // until the AI replies
   $("words").disabled = $("send").disabled = true;
   line("...", "ai").id = "waiting";
+  if ($("voice").checked) setState("Thinking");
 }
 
 function listen() {
@@ -234,7 +371,9 @@ function call(shopId) {
   units = {};
   showOrder({ status: "empty", items: [], total_inr: 0 });
   showNotes([]);
-  const mine = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/call/${shopId}`);
+  const address = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/call/${shopId}`;
+  const mine = socket = new WebSocket(`${address}?voice=${$("voice").checked}`);
+  $("voice").disabled = true;
   let finished = false;
   mine.onmessage = event => {
     const news = JSON.parse(event.data);
@@ -242,6 +381,7 @@ function call(shopId) {
       $("who").textContent = news.shop.name;
       $("where").textContent = `On a call, ${news.shop.city}, ${news.shop.language}`;
       $("hangUp").hidden = false;
+      shopLanguage = news.shop.language;
       wait();
       showShops();
     } else if (news.type === "tool") {
@@ -252,7 +392,9 @@ function call(shopId) {
     } else if (news.type === "ai") {
       line(news.text, "ai");
       listen();
+      if ($("voice").checked) talkAloud(news.text);
     } else if (news.type === "problem") {
+      setState("");
       const row = line(`${news.text}. `, "info");
       add(row, "button", "Try again").onclick = () => {
         row.remove();
@@ -283,6 +425,9 @@ function call(shopId) {
       $("where").textContent = "Call ended";
     }
     socket = null;
+    stopVoice();
+    setState("");
+    $("voice").disabled = !Recognition;
     $("hangUp").hidden = true;
     $("words").disabled = $("send").disabled = true;
     $("words").value = "";
@@ -290,16 +435,36 @@ function call(shopId) {
   };
 }
 
-$("say").onsubmit = event => {
-  event.preventDefault();
-  const words = $("words").value.trim();
+function sendWords(words) {
+  words = words.trim();
   if (!words || !socket || $("words").disabled) return;
+  stopVoice();
   $("words").value = "";
   line(words, "you");
   wait();
   socket.send(JSON.stringify({ type: "say", text: words }));
+}
+
+$("say").onsubmit = event => {
+  event.preventDefault();
+  sendWords($("words").value);
 };
-$("hangUp").onclick = () => socket?.send(JSON.stringify({ type: "hang_up" }));
+$("words").oninput = () => {  // he is typing this one instead
+  stopListening();
+  if ($("voice").checked) setState("Typing");
+};
+$("hangUp").onclick = () => {
+  stopVoice();
+  socket?.send(JSON.stringify({ type: "hang_up" }));
+};
+$("voice").onchange = () => localStorage.setItem("voice", $("voice").checked);
+if (Recognition) {
+  $("voice").checked = localStorage.getItem("voice") === "true";
+  speechSynthesis.getVoices();  // Chrome loads its voices only after being asked
+} else {
+  $("voice").disabled = true;
+  $("voiceNote").textContent = "Needs Chrome";
+}
 $("callOther").onclick = () => call($("other").value);
 showOrder({ status: "empty", items: [], total_inr: 0 });
 showShops();
