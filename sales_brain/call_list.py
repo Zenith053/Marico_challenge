@@ -95,7 +95,7 @@ def check_shop(data: Data, retailer_id: str, today: date = settings.TODAY) -> Ca
     for sku in back:
         missed = memory.missed[sku]
         units = min(max((missed.wanted or 0) - missed.got, 1), data.stock_for(retailer_id, sku))
-        values[sku] = max(values.get(sku, 0), units * data.products[sku].price_inr)
+        values.setdefault(sku, units * data.products[sku].price_inr)  # if low, it already counts
     low_value = sum(values.values())
 
     reasons = [Reason.CALLBACK] if memory.callback else []

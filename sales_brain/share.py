@@ -42,7 +42,9 @@ def fair_shares(
         item = mine.get(sku)
         need = _need(item.daily_sales, item.units_left) if item else 0
         if missed := memory.missed.get(sku):
-            need = max(need, (missed.wanted or 0) - missed.got) * extra_weight(memory)
+            # What he asked for counts only if we don't know his usual need. Otherwise asking for
+            # a lot would take stock from other shops.
+            need = (need if item else (missed.wanted or 0) - missed.got) * extra_weight(memory)
         spare = stock - others[sku]
         if need > spare:  # not enough for everyone, so divide it by need
             spare = stock * need / (need + others[sku])

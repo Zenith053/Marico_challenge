@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, time, timedelta
 
 import pytest
@@ -331,11 +332,14 @@ def test_being_upset_alone_does_not_change_the_order_of_calls(calls):
 
 
 def test_his_share_of_a_short_product_is_a_little_bigger(calls, store):
-    share = fair_shares(calls.data(), "R003")["P006"]  # Saffola Gold: 13 in stock, short for everyone
     call = calls.start()
-    assert call.set_item("P006", 20)["status"] == "not_enough_stock"
-    bigger = fair_shares(calls.data(), "R003")["P006"]
-    assert share < bigger < 13
+    assert call.set_item("P006", 20)["status"] == "not_enough_stock"  # Saffola Gold, short for everyone
+    call.note_reaction("frustrated", ANGRY)
+    for stock, usual, now in [(13, 5, 5), (11, 4, 5), (9, 3, 4)]:  # asking for 20 doesn't get him 20
+        store.set_stock("D001", "P006", stock)
+        data = calls.data()
+        assert fair_shares(replace(data, memory={}), "R003")["P006"] == usual
+        assert fair_shares(data, "R003")["P006"] == now
 
 
 def test_a_smaller_number_that_fits_is_not_a_miss(calls):
