@@ -4,6 +4,7 @@ import pytest
 
 from sales_brain import settings
 from sales_brain.data import load
+from sales_brain.share import fair_shares
 from sales_brain.shelf import Label, estimate, shelf
 from sales_brain.suggest import Basis, main, plan, quantity
 
@@ -118,10 +119,24 @@ def test_he_decides_unless_the_product_may_be_low(plans):
             assert s.he_decides == (s.shelf.label is Label.FINE)
 
 
-def test_new_product_has_a_small_trial_ready(data, plans):
-    assert plans["R003"].trial_units == 3
+def test_a_first_order_fits_the_shop(data, plans):
+    first = plans["R003"].first_orders
+    assert first["P020"] == 5  # what shops of his size sell in 12 days, though his fair share is 51
+    assert first["P007"] == 1  # Rs 820 each, and his typical order is Rs 4,813
+    assert first["P008"] == 1  # his fair share
+    assert "P012" not in first and "P001" not in first  # out of stock, and not new to him
+    assert plans["R003"].trial_units == first["P013"] == 5
     for shop, result in plans.items():
-        assert 1 <= result.trial_units <= min(3, data.stock_for(shop, result.new_product.product.sku))
+        shares = fair_shares(data, shop)
+        for sku, units in result.first_orders.items():
+            value = units * data.products[sku].price_inr
+            assert 1 <= units <= shares[sku]
+            assert units == 1 or value <= data.retailers[shop].typical_order_inr * settings.FIRST_ORDER_VALUE
+
+
+def test_a_first_order_of_something_nobody_sells_yet_is_small(data):
+    purchases = {shop: [p for p in bought if p.sku != "P020"] for shop, bought in data.purchases.items()}
+    assert plan(replace(data, purchases=purchases), "R003").first_orders["P020"] == settings.TRIAL_UNITS
 
 
 def test_value_uses_the_billing_price(data, plans):

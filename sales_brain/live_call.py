@@ -7,6 +7,7 @@ status too, so it never ends the call.
 """
 
 from datetime import date, time
+from statistics import median
 
 from sales_brain import logs, settings
 from sales_brain.data import Data, Product
@@ -327,11 +328,9 @@ class LiveCall:
             self._store.save_missed(self.call_id, sku, wanted)
 
     def _is_unusual(self, sku: str, units: int) -> bool:
-        """Far more than he usually takes. We can't tell for products he has never bought."""
-        bought = self._purchases.get(sku)
-        if bought is None:
-            return False
-        usual = (bought.last_quantity + bought.previous_quantity) / 2
+        """Far more than he usually takes of it, or of his other products if he has never bought it."""
+        bought = [self._purchases[sku]] if sku in self._purchases else self._purchases.values()
+        usual = median((p.last_quantity + p.previous_quantity) / 2 for p in bought) if bought else 1
         return units > settings.UNUSUAL_TIMES * max(usual, 1)
 
     def _line(self, sku: str) -> dict:

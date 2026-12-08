@@ -177,12 +177,14 @@ def _brief(data: Data, retailer_id: str, today: date) -> str:
             "Don't bring these up.",
             *(f"- {p.name} {p.pack_size} ({p.sku})" for p in result.out_of_stock),
         ]
+    back = {b.product.sku for b in result.back}  # these already have a number to suggest
+    first_orders = {sku: units for sku, units in result.first_orders.items() if sku not in back}
     parts += [
         "",
         "## Product list",
         "These are all the products you can sell. Stock is what this shop's distributor has.",
         *(
-            _product(p, data.stock_for(retailer_id, p.sku), purchases.get(p.sku), today)
+            _product(p, data.stock_for(retailer_id, p.sku), purchases.get(p.sku), first_orders.get(p.sku), today)
             for p in data.products.values()
         ),
     ]
@@ -268,8 +270,8 @@ def _new_product(result: Plan) -> list[str]:
     ]
 
 
-def _product(product: Product, stock: int, bought: Purchase | None, today: date) -> str:
-    history = "never bought"
+def _product(product: Product, stock: int, bought: Purchase | None, first_order: int | None, today: date) -> str:
+    history = "never bought" + (f", {first_order} only if they ask you how many" if first_order else "")
     if bought:
         history = f"last order {bought.last_quantity}, {(today - bought.order_date).days} days ago"
     return (

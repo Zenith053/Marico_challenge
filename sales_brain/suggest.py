@@ -10,6 +10,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum
+from statistics import median
 
 from sales_brain import logs, settings
 from sales_brain.cross_sell import NewProduct, pick_new_product
@@ -74,8 +75,13 @@ class Plan:
     lead: list[Mention]  # one at a time, with the size and quantity of the first size
     later: list[Mention]  # names only, up to 3 at once: use next_names()
     new_product: NewProduct | None  # comes last; he has never bought it
-    trial_units: int  # of the new product, to say only when he asks us how many
+    first_orders: dict[str, int]  # for each product he has never bought, how many to say if he asks us
     out_of_stock: list[Product]  # needed before his next order, but the distributor has none
+
+    @property
+    def trial_units(self) -> int:
+        """Of the new product, to say only if he asks us how many."""
+        return self.first_orders[self.new_product.product.sku] if self.new_product else 0
 
     @property
     def lead_value_inr(self) -> int:
@@ -179,7 +185,7 @@ def plan(
         lead=lead,
         later=mentions[len(lead) :],
         new_product=new,
-        trial_units=min(settings.TRIAL_UNITS, shares[new.product.sku]) if new else 0,
+        first_orders=_first_orders(data, shop, shares),
         out_of_stock=out_of_stock,
     )
     log.debug(
@@ -192,6 +198,28 @@ def plan(
         [p.sku for p in result.out_of_stock],
     )
     return result
+
+
+def _first_orders(data: Data, shop: Retailer, shares: dict[str, int]) -> dict[str, int]:
+    """How many to take of each product he has never bought: what shops of his size sell between
+    two of his orders, up to his fair share and a small part of his typical order. His fair share
+    alone would be far too much, because it only says what other shops don't need."""
+    his = {p.sku for p in data.purchases[shop.id]}
+    sales: dict[str, list[int]] = {}
+    for other in data.retailers.values():
+        if other.segment == shop.segment and other.id != shop.id:
+            for purchase in data.purchases[other.id]:
+                sales.setdefault(purchase.sku, []).append(purchase.monthly_average)
+    units = {}
+    for sku, share in shares.items():
+        if sku in his:
+            continue
+        product, sells = data.products[sku], settings.TRIAL_UNITS
+        if sku in sales:
+            sells = math.floor(median(sales[sku]) * shop.order_every_days / DAYS_IN_MONTH + 0.5)
+        affordable = math.floor(shop.typical_order_inr * settings.FIRST_ORDER_VALUE / product.price_inr)
+        units[sku] = min(max(min(sells, affordable), product.min_order_units), share)
+    return units
 
 
 def _back_in_stock(data: Data, retailer_id: str, shares: dict[str, int], low: dict[str, int]) -> list[BackInStock]:

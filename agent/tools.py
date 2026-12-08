@@ -66,7 +66,7 @@ DECLARATIONS = [
         "Use this when the shopkeeper says how many pieces of a product are left in the shop. It is not for "
         "orders. low: suggest suggest_units. he_decides: ask how many they want, and say if_he_asks_units "
         "only if they ask you. enough: don't push it. out_of_stock: the distributor has none. "
-        "ask_pieces: ask how many pieces are left. never_bought: we have no suggestion.",
+        "ask_pieces: ask how many pieces are left. never_bought: ask how many they want.",
         sku=_SKU,
         units_left={"type": "integer", "description": "Pieces left. 0 if it has run out."},
     ),
