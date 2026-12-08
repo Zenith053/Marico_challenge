@@ -2,7 +2,7 @@
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
 
-**Status:** building the sales brain. Steps 1 to 6 of 7 are done; step 7 is next. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
+**Status:** building the AI agent by text (step 1 of 4 is done). In the sales brain, steps 1 to 6 of 7 are done, and step 7 waits until the prototype talks. This file tracks the build steps, the design decisions so far, the rules we must follow, and what is still open.
 
 ## Sales brain build steps
 
@@ -14,7 +14,18 @@ An AI sales agent that calls a General Trade retailer, talks in their language, 
 | 4. Cross-sell | One suitable extra product, or none | Friends Provisions gets Livon | **Done** |
 | 5. Call list | Who to call today, in which slot and order | 20 shops today, and the 3 do-not-call shops never appear | **Done** |
 | 6. Live checks | Stock, price and quantity checks for the voice agent to use | Asking for 500 units when 134 are in stock is refused | **Done** |
-| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | **Next** |
+| 7. Call memory | Saves refusals, callbacks, complaints and do-not-call requests | A shop that says "don't call" drops off the list | Later |
+
+## AI text agent build steps
+
+| Step | What we build | How to check it | Status |
+|---|---|---|---|
+| 1. Instructions | Rules for every call, plus a brief for this shop | `python -m agent.instructions R003` | **Done** |
+| 2. Connect the tools | The AI uses our order tools, and a new one to note callbacks and complaints | An order in Hinglish gives the right order record | **Next** |
+| 3. Chat screen | Type as the shopkeeper and see which tools the AI used | Complete one call from greeting to confirmation | |
+| 4. Try it | Messy Hinglish and the 19 scenarios | Every scenario meets its pass criteria | |
+
+The AI is Gemini. Its key goes in `.env` as `GEMINI_API_KEY`, which git ignores.
 
 ### Agreed rules still to build
 
