@@ -155,7 +155,7 @@ DECLARATIONS = [
         closing_line={
             "type": "string",
             "description": "One short, polite sentence in the language of the call, saying that you are "
-            "putting the phone down now, such as 'Theek hai ji, main phone rakhta hoon. Namaste!'",
+            "putting the phone down now, such as 'Theek hai, main phone rakhta hoon. Namaste!'",
         },
     ),
 ]

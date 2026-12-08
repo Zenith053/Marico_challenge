@@ -165,14 +165,20 @@ const SLOW_REPLY = 1500, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so s
 const QUIET = 6000, STILL_QUIET = 10000;  // he says nothing
 const THINKING = 25000;  // he asked for a moment
 const AFTER_GOODBYE = 3000, AFTER_LAST_LINE = 1500;  // time to say one more thing before we hang up
+// Where there are several, we never say the same one twice in a row. None of them may sound like a yes.
 const FILLERS = {
-  Hindi: { wait: "जी, एक second।", stock: "एक second जी, stock देख रहा हूँ।", longer: "बस हो गया जी, line पर रहिए।",
-    calm: "आराम से देख लीजिए जी, मैं line पर हूँ।", confirm: "तो जी, order confirm कर दूँ?", hello: "Hello जी?",
-    leave: "लगता है आप busy हैं जी, मैं बाद में call करता हूँ। अभी phone रख रहा हूँ, नमस्ते!", bye: "ठीक है जी, मैं phone रखता हूँ। नमस्ते!" },
-  English: { wait: "One second, please.", stock: "One second, I'm checking the stock.", longer: "Almost done, please stay on the line.",
-    calm: "Take your time, I'm on the line.", confirm: "So, shall I confirm the order?", hello: "Hello?",
+  Hindi: { wait: ["एक second।", "अच्छा, एक second।", "एक minute, देखता हूँ।", "अच्छा, देख रहा हूँ।"],
+    stock: ["एक second, stock देख रहा हूँ।", "रुकिए, stock देख लेता हूँ।"],
+    longer: ["थोड़ा time लग रहा है, line पर रहिए।", "माफ़ कीजिए, थोड़ा slow चल रहा है।", "बस, दो second और।"],
+    calm: ["आराम से देख लीजिए, मैं line पर हूँ।", "कोई जल्दी नहीं, देख लीजिए।"], confirm: "तो order confirm कर दूँ?", hello: "Hello?",
+    leave: "लगता है आप busy हैं, मैं बाद में call करता हूँ। अभी phone रख रहा हूँ, नमस्ते!", bye: "ठीक है, मैं phone रखता हूँ। नमस्ते!" },
+  English: { wait: ["One second.", "Just a moment.", "Let me see."],
+    stock: ["One second, I'm checking the stock.", "Let me check the stock."],
+    longer: ["It's taking a little longer, please stay on the line.", "Sorry, it's a bit slow today.", "Just two more seconds."],
+    calm: ["Take your time, I'm on the line.", "No hurry, have a look."], confirm: "So, shall I confirm the order?", hello: "Hello?",
     leave: "You seem to be busy, so I'll call another time. I'm putting the phone down now. Goodbye!", bye: "All right, I'm putting the phone down now. Goodbye!" },
 };
+const lastFiller = {};
 let slowTimer = null, quietTimer = null, filler = Promise.resolve(), opening = Promise.resolve();
 let checkedStock = false;  // the AI has used the stock in this turn
 let voiceWaits = 0;  // how often we have waited for Chrome's list of voices
@@ -673,7 +679,7 @@ function waitForHim(quiet = QUIET, nudges = 0) {
     if (nudges > 1) return leave(phrases.leave, "silent");
     // A "haan" to these must never be mistaken for a yes to the order, so then we ask about the order.
     const gentle = !nudges && hasSpoken && !reply.reading && question;
-    const text = gentle ? phrases.calm : reply.reading ? phrases.confirm : `${phrases.hello} ${question ?? ""}`.trim();
+    const text = gentle ? pick(phrases, "calm") : reply.reading ? phrases.confirm : `${phrases.hello} ${question ?? ""}`.trim();
     stopListening();
     sayBetween(text);
     talkAloud(text, false, STILL_QUIET, gentle ? 1 : 2);
@@ -708,8 +714,14 @@ function giveHimAMoment(words) {
   hasSpoken = true;
   closing = leaving = "";
   const phrases = FILLERS[language] ?? FILLERS.English;
-  sayBetween(phrases.calm);
-  talkAloud(phrases.calm, false, THINKING, 1);
+  const text = pick(phrases, "calm");
+  sayBetween(text);
+  talkAloud(text, false, THINKING, 1);
+}
+
+function pick(phrases, kind) {
+  const others = phrases[kind].filter(phrase => phrase !== lastFiller[kind]);
+  return lastFiller[kind] = others[Math.floor(Math.random() * others.length)];
 }
 
 function sayBetween(text) {
@@ -723,7 +735,7 @@ function coverDelay(longer = false) {
   slowTimer = setTimeout(() => {
     const phrases = FILLERS[language];
     if (!phrases || !$("waiting")) return;
-    const text = longer ? phrases.longer : checkedStock ? phrases.stock : phrases.wait;
+    const text = pick(phrases, longer ? "longer" : checkedStock ? "stock" : "wait");
     line(text, "ai");
     line("...", "ai").id = "waiting";
     filler = speak(text).then(() => { speaking = null; });
