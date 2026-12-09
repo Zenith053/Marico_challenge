@@ -6,7 +6,7 @@ from types import SimpleNamespace as Fake
 import pytest
 
 from agent import gemini
-from agent.conversation import MOST_ROUNDS, Conversation
+from agent.conversation import ENGLISH_NOW, MOST_ROUNDS, Conversation
 from agent.ai import AIUnavailable, Answer, ToolRequest, said
 from agent.gemini import Gemini
 from agent.tools import DECLARATIONS, Toolbox
@@ -310,6 +310,31 @@ def test_the_ai_is_told_what_he_may_not_have_heard(data):
         '(They were quiet, so you also said: "Hello ji?")\nhaan',
         "bas",
     ]
+
+
+@pytest.mark.parametrize("words, english", [
+    ("Let me tell you what I need. 8 Parachute Jasmine, the 200 ml one.", True),
+    ("No, that's it. What's the total?", True),
+    ("Fine, go ahead and confirm it.", True),
+    ("What is the price of Saffola Honey?", True),
+    ("Yes, please place it.", True),
+    ("Actually, can we continue in English? Also add 5 Saffola Honey please.", True),
+    ("haan bolo, do minute hai", False),
+    ("Parachute 500 ml ke 10 bhej do", False),
+    ("Honey to bhej do, is baar 5", False),
+    ("thank you bhai", False),
+    ("yes yes bhej do", False),
+    ("same as last time bhej do", False),
+    ("haan please, total kitna hua?", False),
+    ("sahi hai, place kar do aur confirm bhi", False),
+    ("हाँ please भेज दो", False),
+])
+def test_he_is_told_to_be_answered_in_english_only_when_he_speaks_it(data, words, english):
+    ai = ScriptedAI(speaks("Namaste"), speaks("Achha"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    talk.say(words)
+    assert ai.seen[1][-1]["content"][0]["text"] == (ENGLISH_NOW if english else "") + words
 
 
 def test_a_retry_keeps_what_was_done_and_does_not_repeat_it(data):

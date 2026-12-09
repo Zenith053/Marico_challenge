@@ -200,7 +200,7 @@ DECLARATIONS = [
         },
         say_if_ok={
             "type": "string",
-            "description": "Your whole reply if the status is ok, in the language and script of the call: "
+            "description": "Your whole reply if the status is ok, in the language and script they are speaking now: "
             "that it is added, and what comes next, such as your next question. We say it at once, so you "
             "needn't reply again. If the status isn't ok, it is never said and you reply after reading it. "
             "With several set_item at once, give it only on the last one.",
@@ -214,7 +214,7 @@ DECLARATIONS = [
         sku=_SKU,
         say_if_ok={
             "type": "string",
-            "description": "Your whole reply if the status is ok, in the language and script of the call: "
+            "description": "Your whole reply if the status is ok, in the language and script they are speaking now: "
             "that it is added, and what comes next, such as your next question. We say it at once, so you "
             "needn't reply again. If the status isn't ok, it is never said and you reply after reading it. "
             "With several set_item at once, give it only on the last one.",

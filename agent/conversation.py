@@ -31,6 +31,33 @@ _FED_UP = re.compile(
     re.IGNORECASE,
 )
 
+# Words that show a sentence of his is English. Left out: English words that Hindi speech uses all the
+# time ("please", "okay", "yes", "thank you", "order", "total"), and Hindi words in English letters
+# that look English ("do", "me", "so", "us"). "is", "the" and "to" are in, as one alone doesn't count.
+_ENGLISH = frozenset((
+    "i i'm i'll i've you your you're we we'll will would shall should can could have has had it it's this "
+    "that that's what what's how many much and of for with be is are the to in just let let's a an my our "
+    "there here any anything else some also add send want need don't dont not go ahead read out all only "
+    "more instead actually now right sure fine one same as but if than tell give take put keep speak talk "
+    "continue english place confirm change remove cancel"
+).split())
+_UNITS = frozenset("ml l litre liter litres liters kg g gm gram grams piece pieces pc pcs box boxes dozen "
+                   "carton cartons case cases packet packets bottle bottles".split())
+ENGLISH_NOW = "(They are speaking English now: reply in English, also in say_if_ok and closing_line.)\n"
+
+
+def _speaks_english(words: str, names: frozenset[str]) -> bool:
+    """A whole sentence in English, not Hindi with a few English words in it: at least two English
+    words, and at least half of his words other than product names and units."""
+    tokens = [t for t in re.findall(r"[a-z']+|[ऀ-෿]+", words.lower()) if t not in names and t not in _UNITS]
+    english = sum(t in _ENGLISH for t in tokens)
+    return english >= 2 and english >= 0.5 * len(tokens)
+
+
+def _product_words(data: Data) -> frozenset[str]:
+    return frozenset(word for p in data.products.values() for word in re.findall(r"[a-z']+", f"{p.brand} {p.name}".lower()))
+
+
 # Rupee amounts in a reply: "₹4,416", "4416 रुपये", "Total 4416", in any of our languages.
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
 _RUPEES = (r"(?:₹|(?<![a-z])(?:rs\.?|inr|rupees?|rupaye|rupaiye|rupiya)(?![a-z])|रुपये|रुपए|रुपया|रुपयों|रूपये|"
@@ -142,6 +169,7 @@ class Conversation:
         self._words = ""  # his last words
         self._fed_up_noted = False
         self._new_product = None  # the one we offer this call, until the AI says its name
+        self._names = _product_words(data)
         if store:
             planned = plan(data, retailer_id, today=today)
             store.start_call(call_id, retailer_id, today, planned.to_save())
@@ -171,6 +199,8 @@ class Conversation:
             notes += f'(They interrupted you. They may not have heard this: "{missed}")\n'
         if also_said:
             notes += f'(They were quiet, so you also said: "{also_said}")\n'
+        if _speaks_english(words, self._names):
+            notes += ENGLISH_NOW
         return self._send(words, missed, also_said, notes, f"{asked} {also_said}".strip())
 
     def _send(self, words: str, missed: str = "", also_said: str = "", notes: str = "", asked: str = "") -> Reply:

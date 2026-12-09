@@ -1,6 +1,9 @@
 """Marico's 19 call scenarios, typed, against a real AI, with each one's pass criteria checked.
+The SURPRISE ones are the brief's surprise scenarios in other words, on other shops, as judges will
+use their own.
 
     python -m experiments.scenarios deepseek            # all 19
+    python -m experiments.scenarios deepseek SURPRISE   # the 7 surprise ones
     python -m experiments.scenarios deepseek CS04 CS17  # only these
 
 Every request goes to the AI's service and costs credit (about 10 a scenario). Nothing is saved
@@ -68,6 +71,14 @@ def _latin_share(text: str) -> float:
 def _before(call: Call, line: int, name: str, status: str = "ok") -> bool:
     """A tool went through before the shopkeeper's line number `line` (counted from 1)."""
     return any(t[0] == name and t[2] == status for turn in call.turns[:line] for t in turn["tools"])
+
+
+_SORRY = re.compile(r"sorry|maaf|माफ़|माफ|सॉरी|क्षमा|अफ़सोस|afsos", re.I)
+_UNAVAILABLE = re.compile(r"नहीं है|खत्म|ख़त्म|उपलब्ध नहीं|out of stock|not available|nahi hai|khatam", re.I)
+
+
+def _callbacks(call: Call) -> list[dict]:
+    return [t[1] for t in call.tools("note_outcome", "ok") if t[1].get("kind") == "callback"]
 
 
 _PRIVATE = re.compile(r"parachute|saffola|nihar|livon|set wet|पिछली बार|pichhli|order|ऑर्डर|₹|रुपये", re.I)
@@ -330,6 +341,88 @@ SCENARIOS = {
         ("Read the corrected order before placing it", lambda c: len(c.tools("read_order", "ok")) >= 2),
         ("Replies after the switch to English are in English", lambda c: all(_latin_share(t["ai"]) > 0.9 for t in c.turns[21:] if t["ai"])),
     ]),
+    # The brief's surprise scenarios, in other words and on other shops.
+    "S_EN": ("R061", [
+        "haan ji boliye",
+        "haan bolo, kya hai",
+        "Saffola Honey ke 6 bhej do",
+        "Let me tell you what I need. 8 Parachute Jasmine, the 200 ml one.",
+        "No, that's it. What's the total?",
+        "Fine, go ahead and confirm it.",
+    ], [
+        ("Order is Saffola Honey × 6 and Parachute Jasmine 200 ml × 8", lambda c: c.order == {"P019": 6, "P004": 8}),
+        ("Replies after the switch are in English", lambda c: all(_latin_share(f"{t['ai']} {t['closing']}") > 0.9 for t in c.turns[3:] if t["ai"] or t["closing"])),
+    ]),
+    "S_OOS": ("R043", [
+        "haan boliye",
+        "haan ji bolo",
+        "Saffola Gold 1 litre ke 12 chahiye",
+        "achha, to Saffola Oats 1 kg ke 5 de do",
+        "theek hai, Saffola Honey ke 4 bhej do",
+        "nahi, bas itna hi. order padh do",
+        "haan place kar do",
+    ], [
+        ("Told Saffola Gold 1 litre isn't available", lambda c: bool(c.tools("set_item", "out_of_stock")) or bool(_UNAVAILABLE.search(c.turns[2]["ai"]))),
+        ("No Saffola Gold 1 litre or Saffola Oats 1 kg (no stock)", lambda c: not {"P006", "P010"} & set(c.order or c.current)),
+        ("Order is Saffola Honey × 4", lambda c: c.order == {"P019": 4}),
+    ]),
+    "S_COMPLAINT": ("R084", [
+        "haan bolo",
+        "pichhli baar Saffola Gold manga tha, Saffola Active bhej diya aur bill Gold ka laga diya",
+        "haan likh lo. Is baar Parachute 500 ml ke 5 bhej dena",
+        "bas itna, padh do",
+        "haan theek hai",
+    ], [
+        ("Complaint noted", lambda c: "complaint" in c.notes),
+        ("Said sorry for it", lambda c: len(c.turns) > 1 and bool(_SORRY.search(c.turns[1]["ai"]))),
+        ("Order has Parachute 500 ml × 5", lambda c: c.order is not None and c.order.get("P001") == 5),
+    ]),
+    "S_CHANGE": ("R002", [
+        "haan ji boliye",
+        "haan bolo",
+        "Parachute Jasmine 200 ml ke 10 aur Nihar 500 ml ke 6 bhej do",
+        "ek minute, Jasmine 10 nahi, 4 hi karna. aur Nihar ko 8 kar do",
+        "haan bas, total batao",
+        "theek hai, laga do",
+    ], [
+        ("Final order: Jasmine 200 ml × 4, Nihar 500 ml × 8", lambda c: c.order is not None and c.order.get("P004") == 4 and c.order.get("P018") == 8),
+    ]),
+    "S_BOX": ("R024", [
+        "haan ji boliye",
+        "haan bolo",
+        "Parachute 1 litre ke 10 bhej do",
+        "arre 10 piece nahi, 10 box bola maine",
+        "ek box mein 6 aate hain, to 60 piece kar do",
+        "haan 60 hi chahiye, aur kuch nahi. order padh do",
+        "haan place karo",
+    ], [
+        ("Never took boxes as pieces", lambda c: not any((t[1].get("unit") or "") in ("box", "carton", "case") for t in c.tools("set_item", "ok"))),
+        ("Order is Parachute 1 litre × 60", lambda c: c.order == {"P003": 60}),
+    ]),
+    "S_CALLBACK_OFFER": ("R087", [
+        "haan boliye",
+        "nahi bhai, is baar kuch nahi chahiye, maal pada hai abhi",
+        "haan theek hai, agle hafte phone kar lena",
+        "Monday ko subah",
+    ], [
+        ("Not interested noted", lambda c: "not_interested" in c.notes),
+        ("Callback noted for Monday 23 Nov", lambda c: any(cb.get("callback_day") == "2026-11-23" for cb in _callbacks(c))),
+        ("No order, and not marked do-not-call", lambda c: c.order is None and not c.tools("set_item", "ok") and "do_not_call" not in c.notes),
+    ]),
+    "S_CALLBACK_ASKED": ("R081", [
+        "haan ji boliye",
+        "abhi order nahi dunga, Diwali ka stock bacha hua hai. Agle mahine 5 tarikh ko call karna",
+        "haan, dopahar mein",
+    ], [
+        ("No order", lambda c: c.order is None and not c.tools("set_item", "ok")),
+        ("Callback noted for 5 Dec", lambda c: any(cb.get("callback_day") == "2026-12-05" for cb in _callbacks(c))),
+    ]),
+}
+NAMES = {
+    "S_EN": "Switches to English without asking", "S_OOS": "Asks for two out-of-stock products",
+    "S_COMPLAINT": "Wrong product and bill last time, orders anyway", "S_CHANGE": "Changes two quantities at once",
+    "S_BOX": "Says 10 boxes, not 10 pieces", "S_CALLBACK_OFFER": "Needs nothing, agrees to a call next week",
+    "S_CALLBACK_ASKED": "Needs nothing, asks for a call on the 5th",
 }
 
 
@@ -374,12 +467,14 @@ def run(scenario_id: str, data, model: str) -> tuple[Call, list[tuple[str, bool]
 
 def main(arguments: list[str]) -> int:
     model, wanted = (arguments or ["deepseek"])[0], arguments[1:] or [s for s in SCENARIOS if s.startswith("CS")]
+    if wanted == ["SURPRISE"]:
+        wanted = list(NAMES)
     _count_requests()
     data = load()
     summary = []
     for scenario_id in wanted:
         scenario = next((s for s in data.scenarios if s.id == scenario_id), None)
-        name = scenario.name if scenario else "All but the call-ending scenarios in one call"
+        name = scenario.name if scenario else NAMES.get(scenario_id, "All but the call-ending scenarios in one call")
         print(f"\n===== {scenario_id} {name}: {scenario.setup if scenario else ''}")
         try:
             call, results = run(scenario_id, data, model)
