@@ -21,6 +21,15 @@ _JI = re.compile(r"\s+(?:जी|ji)(?=\s*(?:[,.?!।]|$))", re.IGNORECASE)
 MOST_ROUNDS = 8  # of tool requests before the AI must speak; more means it is stuck
 MOST_AMOUNT_NOTES = 2  # times in one turn we tell it an amount was wrong; after that we cut the sentence
 
+# He is fed up with the questions or the call. The AI should note it, and if it doesn't, we do.
+_FED_UP = re.compile(
+    r"kitn[ae] (?:sawaa?l|savaa?l|question)|bahut (?:sawaa?l|savaa?l|question)|kitna time|kitni der|"
+    r"bas kar[oi]|dimaa?g mat|sir mat|pak[ae]? (?:diya|gaya)|bore (?:mat|kar)|too many questions|so many questions|"
+    r"stop asking|enough questions|कितन[ेा] सवाल|बहुत सवाल|सवाल ही सवाल|कितना टाइम|कितनी देर|बस कर[ोिी]|"
+    r"दिमाग मत|दिमाग़ मत|सिर मत|पका (?:दिया|रहे)|बोर मत",
+    re.IGNORECASE,
+)
+
 # Rupee amounts in a reply: "₹4,416", "4416 रुपये", "Total 4416", in any of our languages.
 _NUMBER = r"(\d[\d,]*(?:\.\d+)?)"
 _RUPEES = (r"(?:₹|(?<![a-z])(?:rs\.?|inr|rupees?|rupaye|rupaiye|rupiya)(?![a-z])|रुपये|रुपए|रुपया|रुपयों|रूपये|"
@@ -129,6 +138,8 @@ class Conversation:
         self._answered = False
         self._ended = False
         self._amount_notes = 0  # in this turn
+        self._words = ""  # his last words
+        self._fed_up_noted = False
         self._new_product = None  # the one we offer this call, until the AI says its name
         if store:
             planned = plan(data, retailer_id, today=today)
@@ -162,6 +173,7 @@ class Conversation:
     def _send(self, words: str, missed: str = "", also_said: str = "", notes: str = "", asked: str = "") -> Reply:
         self._toolbox.shopkeeper_spoke(words, missed, also_said, asked)
         self._amount_notes = 0
+        self._words = words
         self._history.append(said(notes + words))
         self._reply = Reply()
         return self.try_again()
@@ -206,7 +218,17 @@ class Conversation:
         """Ask for the reply again after AIUnavailable. Tools that already ran don't run again."""
         reply = self._answer()
         self._heard_about(f"{reply.text} {reply.closing}")
+        self._note_if_fed_up(reply)
         return reply
+
+    def _note_if_fed_up(self, reply: Reply) -> None:
+        """In testing, the AI stopped selling when he said "kitna sawal puchta hai" but didn't note it."""
+        if self._fed_up_noted or not _FED_UP.search(self._words):
+            return
+        self._fed_up_noted = True
+        if not any(use.name == "note_reaction" and use.answer["status"] == "ok" for use in reply.tools):
+            self.call.note_reaction("frustrated", self._words)
+            logs.call_event(self.call.call_id, "reaction_noted_for_the_ai", mood="frustrated")
 
     def _answer(self) -> Reply:
         reply = self._reply

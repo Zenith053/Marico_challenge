@@ -583,3 +583,31 @@ def test_a_new_product_it_offered_stays_in_the_plan(data, tmp_path):
     talk.hang_up()
     assert "P013" in [row["sku"] for row in store._db.execute("SELECT sku FROM suggestions WHERE call_id = 'call-1'")]
     store.close()
+
+
+@pytest.mark.parametrize("words, noted", [
+    ("arre yaar kitna sawal puchta hai, bas karo", True),
+    ("अरे यार कितना सवाल पूछता है", True),
+    ("dimaag mat khao bhai", True),
+    ("Parachute 10 bhej do", False),
+    ("bas itna hi", False),  # done, not fed up
+])
+def test_being_fed_up_is_remembered_even_if_the_ai_forgets(data, tmp_path, words, noted):
+    store = Store(data, tmp_path / "calls.db")
+    talk = Conversation(data, "R003", "call-1", ai=ScriptedAI(speaks("Namaste"), speaks("Sorry. Order padh deta hoon.")), store=store)
+    talk.start()
+    talk.say(words)
+    saved = [tuple(row) for row in store._db.execute("SELECT mood, words FROM reactions WHERE call_id = 'call-1'")]
+    assert saved == ([("frustrated", words)] if noted else [])
+    store.close()
+
+
+def test_a_reaction_the_ai_noted_is_not_noted_twice(data, tmp_path):
+    store = Store(data, tmp_path / "calls.db")
+    words = "arre yaar kitna sawal puchta hai"
+    ai = ScriptedAI(speaks("Namaste"), uses("note_reaction", {"mood": "frustrated", "their_words": words}), speaks("Sorry."))
+    talk = Conversation(data, "R003", "call-1", ai=ai, store=store)
+    talk.start()
+    talk.say(words)
+    assert store._db.execute("SELECT count(*) FROM reactions WHERE call_id = 'call-1'").fetchone()[0] == 1
+    store.close()
