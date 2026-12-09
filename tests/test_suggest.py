@@ -20,7 +20,8 @@ def plans(data):
 
 
 def everything(result):
-    return [size for mention in result.lead + result.later for size in mention.sizes]
+    """This call's products and those kept for the next one."""
+    return [size for mention in result.lead + result.later + result.waiting for size in mention.sizes]
 
 
 def all_sets(result):
@@ -38,13 +39,15 @@ def test_friends_provisions(data):
     assert [(s.product.sku, s.units, s.value_inr) for s in lead] == [
         ("P001", 11, 1936),  # Parachute 500 ml: a preferred brand, so it comes first
         ("P010", 10, 2800),  # Saffola Oats 1 kg
-        ("P018", 6, 888),  # Nihar 500 ml
     ]
-    assert result.lead_value_inr == 5624
+    assert result.lead_value_inr == 4736
     assert all_sets(result) == [
-        ["Saffola Gold", "Saffola Honey", "Set Wet Deodorant"],
-        ["Set Wet Hair Gel", "Livon Serum"],
+        ["Nihar Naturals Coconut Oil", "Saffola Gold", "Saffola Honey"],
+        ["Livon Serum"],  # the new product
     ]
+    assert [mention.name for mention in result.waiting] == ["Set Wet Deodorant", "Set Wet Hair Gel"]
+    saved = [sku for sku, _, _ in result.to_save()]
+    assert "P015" not in saved and "P014" not in saved  # so the next call still brings them up
 
 
 def test_sizes_of_a_product_share_one_name(data):
@@ -146,6 +149,11 @@ def test_value_uses_the_billing_price(data, plans):
             assert s.value_inr == s.units * data.products[s.product.sku].price_inr
 
 
+def test_a_call_brings_up_at_most_six_products(plans):
+    for result in plans.values():  # 2 one at a time, 3 in one question and the new product
+        assert len(result.lead) <= 2 and len(result.later) <= 3
+
+
 def test_never_more_than_three_names_at_once_and_no_name_twice(plans):
     for result in plans.values():
         sets = [[mention.name for mention in result.lead], *all_sets(result)]
@@ -183,7 +191,7 @@ def test_new_product_is_always_the_last_name(plans):
 def test_skips_names_already_covered(data):
     covered = {"Saffola Gold", "Set Wet Deodorant"}
     assert plan(data, "R003").next_names(covered) == [
-        "Saffola Honey", "Set Wet Hair Gel", "Livon Serum",
+        "Nihar Naturals Coconut Oil", "Saffola Honey", "Livon Serum",
     ]
 
 

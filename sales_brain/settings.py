@@ -30,6 +30,12 @@ SPEECH_DIR = PROJECT_DIR / "speech"
 # The most product names the agent says at once. The list itself can be longer.
 NAMES_AT_ONCE = 3
 
+# A call brings up at most this many products, so that it stays short: the first ones one at a
+# time with a number, then the next ones by name in one question, then the new product. The rest
+# come up on the next call. Testing showed 6 to 10 products made calls long and tiring.
+SUGGEST_FIRST = 2
+MENTION_NEXT = 3
+
 # How long the distributor's current stock must last, as we share it between shops. Marico's
 # data has no restocking dates, so this is our assumption.
 STOCK_MUST_LAST_DAYS = 14

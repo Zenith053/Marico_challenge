@@ -85,6 +85,13 @@ def _no_question(text: str) -> str:
     return " ".join(s for s in re.split(r"(?<=[.?!।])\s+", text.strip()) if s and not s.endswith("?"))
 
 
+def _names(product, text: str) -> bool:
+    """The text names the product: "Jasmine" for Parachute Advansed Jasmine, as said in English letters."""
+    brand = set(product.brand.lower().split())
+    words = [w for w in product.name.lower().split() if w not in brand] or product.name.lower().split()
+    return any(re.search(rf"\b{re.escape(w)}\b", text, re.IGNORECASE) for w in words)
+
+
 class CallEnded(Exception):
     """He hung up while the AI was still working on its reply."""
 
@@ -122,8 +129,11 @@ class Conversation:
         self._answered = False
         self._ended = False
         self._amount_notes = 0  # in this turn
+        self._new_product = None  # the one we offer this call, until the AI says its name
         if store:
-            store.start_call(call_id, retailer_id, today, plan(data, retailer_id, today=today).to_save())
+            planned = plan(data, retailer_id, today=today)
+            store.start_call(call_id, retailer_id, today, planned.to_save())
+            self._new_product = planned.new_product and planned.new_product.product
 
     def start(self) -> Reply:
         """The AI's greeting."""
@@ -183,9 +193,22 @@ class Conversation:
     def hang_up(self) -> None:
         """End the call. If the AI is still working, it can't change the order any more."""
         self._ended = True
+        if self._new_product and self._store:  # he may have said "bas" first, so it wasn't offered
+            self._store.forget_suggestion(self.call.call_id, self._new_product.sku)
+            self._new_product = None
+
+    def _heard_about(self, text: str) -> None:
+        """Once the AI has said the new product's name, it counts as offered."""
+        if self._new_product and _names(self._new_product, text):
+            self._new_product = None
 
     def try_again(self) -> Reply:
         """Ask for the reply again after AIUnavailable. Tools that already ran don't run again."""
+        reply = self._answer()
+        self._heard_about(f"{reply.text} {reply.closing}")
+        return reply
+
+    def _answer(self) -> Reply:
         reply = self._reply
         for _ in range(MOST_ROUNDS):
             answer = self._ai.answer(self._history)

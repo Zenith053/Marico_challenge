@@ -297,7 +297,8 @@ def test_a_product_ordered_twice_becomes_regular(calls):
     assert now.monthly_average == 6  # 3 sold in 15 days
     assert data.memory_of("R003").trial is None
     late = later(60)
-    assert "P013" in [sku for sku, _, _ in plan(calls.data(late), "R003", today=late).to_save()]
+    result = plan(calls.data(late), "R003", today=late)
+    assert "P013" in [s.product.sku for m in result.lead + result.later + result.waiting for s in m.sizes]
 
 
 def test_note_trial_needs_a_product_he_has_bought(calls):

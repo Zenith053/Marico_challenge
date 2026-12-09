@@ -12,6 +12,7 @@ from agent.gemini import Gemini
 from agent.tools import DECLARATIONS, Toolbox
 from sales_brain.data import load
 from sales_brain.live_call import LiveCall
+from sales_brain.store import Store
 
 
 @pytest.fixture(scope="module")
@@ -562,3 +563,23 @@ def test_a_shelf_is_empty_only_if_he_says_so(tools, words, units_left, status):
     tools.shopkeeper_spoke(words)
     result = tools.run("update_shelf", {"sku": "P001", "units_left": units_left})
     assert (result["status"] == "no_number") == (status == "no_number")
+
+
+def test_a_new_product_never_offered_is_not_counted_as_turned_down(data, tmp_path):
+    store = Store(data, tmp_path / "calls.db")
+    talk = Conversation(data, "R003", "call-1", ai=ScriptedAI(speaks("Namaste"), speaks("Theek hai, order padh deta hoon.")), store=store)
+    talk.start()
+    talk.say("bas itna hi")  # he was done before the AI got to Livon Serum 50 ml
+    talk.hang_up()
+    assert "P013" not in [row["sku"] for row in store._db.execute("SELECT sku FROM suggestions WHERE call_id = 'call-1'")]
+    store.close()
+
+
+def test_a_new_product_it_offered_stays_in_the_plan(data, tmp_path):
+    store = Store(data, tmp_path / "calls.db")
+    talk = Conversation(data, "R003", "call-1", ai=ScriptedAI(speaks("Namaste"), speaks("Livon Serum 50 ml naya aaya hai, 5 rakh loon?")), store=store)
+    talk.start()
+    talk.say("haan bolo")
+    talk.hang_up()
+    assert "P013" in [row["sku"] for row in store._db.execute("SELECT sku FROM suggestions WHERE call_id = 'call-1'")]
+    store.close()

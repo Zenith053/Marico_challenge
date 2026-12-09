@@ -7,7 +7,7 @@ Run `python -m sales_brain.suggest R003` to see one shop's suggestions, or
 import math
 import sys
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
 from statistics import median
@@ -77,6 +77,7 @@ class Plan:
     new_product: NewProduct | None  # comes last; he has never bought it
     first_orders: dict[str, int]  # for each product he has never bought, how many to say if he asks us
     out_of_stock: list[Product]  # needed before his next order, but the distributor has none
+    waiting: list[Mention] = field(default_factory=list)  # needed too, but kept for the next call
 
     @property
     def trial_units(self) -> int:
@@ -183,7 +184,8 @@ def plan(
     result = Plan(
         back=back,
         lead=lead,
-        later=mentions[len(lead) :],
+        later=mentions[len(lead) : len(lead) + settings.MENTION_NEXT],
+        waiting=mentions[len(lead) + settings.MENTION_NEXT :],  # not saved, so the next call brings them up
         new_product=new,
         first_orders=_first_orders(data, shop, shares),
         out_of_stock=out_of_stock,
@@ -258,9 +260,9 @@ def _by_name(ranked: list[Suggestion]) -> list[Mention]:
 
 
 def _choose_lead(mentions: list[Mention], typical_order_inr: int) -> list[Mention]:
-    """Up to 3 low products, stopping once they reach the shop's typical order."""
+    """Up to SUGGEST_FIRST low products, stopping once they reach the shop's typical order."""
     lead, total = [], 0
-    for mention in mentions[: settings.NAMES_AT_ONCE]:
+    for mention in mentions[: settings.SUGGEST_FIRST]:
         first = mention.sizes[0]
         if first.he_decides or total >= typical_order_inr:
             break
@@ -335,6 +337,11 @@ def main(arguments: list[str] | None = None) -> int:
             print(f"  {name} ({sizes[name]})")
         covered.update(names)
         number += 1
+
+    if result.waiting:
+        print("\nNext call, so that this one stays short:")
+        for mention in result.waiting:
+            print(f"  {mention.name} ({_sizes(mention.sizes)})")
 
     if result.out_of_stock:
         names = ", ".join(f"{p.name} {p.pack_size}" for p in result.out_of_stock)

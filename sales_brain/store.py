@@ -142,6 +142,10 @@ class Store:
             (call_id, sku, wanted),
         )
 
+    def forget_suggestion(self, call_id: str, sku: str) -> None:
+        """We planned to bring it up but didn't, so it mustn't count as turned down."""
+        self._db.execute("DELETE FROM suggestions WHERE call_id = ? AND sku = ?", (call_id, sku))
+
     def forget_missed(self, call_id: str, sku: str) -> None:
         self._db.execute("DELETE FROM missed WHERE call_id = ? AND sku = ?", (call_id, sku))
 
