@@ -14,6 +14,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -195,12 +196,16 @@ class Sarvam:
         on_problem: Callable[[str], None],
     ) -> "SarvamListener":
         """Start listening. See `Azure.listen`."""
+        hints = list(hints)
+        # Hints in Hindi script came back as words he never said ("पैराशूट नारियल तेल, सफोला हनी…"
+        # in a quiet moment), and codemix writes product names in English letters anyway.
+        terms = [hint for hint in hints if hint.isascii()][:_SARVAM_HINTS]
         options = urlencode({
             "language_code": language, "model": "saaras:v4", "sample_rate": SAMPLES_PER_SECOND, "encoding": "linear16",
             "mode": "codemix",  # English words in English letters, as in our product names
             "silence_duration_ms": 500,  # the page itself waits a little longer before it answers
             "min_speech_duration_ms": _SARVAM_NOTICES_AFTER,
-            "keyterms": json.dumps(list(hints)[:_SARVAM_HINTS], ensure_ascii=False),
+            "keyterms": json.dumps(terms, ensure_ascii=False),
         })
         try:
             connection = connect(
@@ -211,16 +216,34 @@ class Sarvam:
             raise SpeechUnavailable(_sarvam_problem(problem.response.status_code)) from None
         except (OSError, WebSocketException):
             raise SpeechUnavailable("Sarvam can't be reached") from None
-        return SarvamListener(connection, on_words, on_problem)
+        return SarvamListener(connection, on_words, on_problem, hints)
 
 
 def _sarvam_problem(status: int) -> str:
     return f"Sarvam {_SARVAM_REASONS.get(status, f'had a problem ({status})')}"
 
 
+# Words that can come with made-up hints: "haan", "hmm", "aur".
+_FILLER = {"haan", "han", "ha", "haa", "हाँ", "हां", "हा", "ji", "जी", "hmm", "हम्म", "हम", "ok", "okay", "ओके", "aur", "और", "and", "yes"}
+
+
+def hints_only(text: str, hints: Iterable[str]) -> int:
+    """How many hint names the text is made of, if it is nothing else but "haan" and the like; else 0.
+
+    Speech models can "hear" their hints in silence or noise. A real order has a number or a verb."""
+    rest, found = f" {text.lower()} ", 0
+    for hint in sorted({h.lower() for h in hints}, key=len, reverse=True):
+        pattern = re.compile(rf"(?<![\w\u0900-\u0963\u0966-\u097f]){re.escape(hint)}(?![\w\u0900-\u0963\u0966-\u097f])")
+        rest, count = pattern.subn(" ", rest)
+        found += count
+    left = [word for word in re.split(r"[\s,.;:!?।…-]+", rest) if word]
+    return found if found and all(word in _FILLER for word in left) else 0
+
+
 class SarvamListener:
-    def __init__(self, connection, on_words, on_problem):
+    def __init__(self, connection, on_words, on_problem, hints: Iterable[str] = ()):
         self._connection, self._on_words, self._on_problem = connection, on_words, on_problem
+        self._hints = [hint for hint in hints if hint != "Marico"]
         self._heard = 0  # milliseconds of sound sent so far
         self._closing = False
         self._reader = Thread(target=self._read, daemon=True)
@@ -250,7 +273,12 @@ class SarvamListener:
                     started[spoken] = max(0, self._heard - _SARVAM_NOTICES_AFTER)
                 elif event in ("transcript.partial", "transcript.final") and news.get("text") and not self._closing:
                     at = started.setdefault(spoken, self._heard)
-                    self._on_words(news["text"], event == "transcript.final", at)
+                    final, names = event == "transcript.final", hints_only(news["text"], self._hints)
+                    if not names or (final and names == 1):  # "Saffola Honey" alone can answer "which one?"
+                        self._on_words(news["text"], final, at)
+                    elif final:
+                        live.info("phantom_words", extra={"details": {"names": names}})
+                        self._on_words("", True, at)  # clears anything the page has shown
                 elif event == "error":
                     live.warning("listening_problem", extra={"details": {"code": news.get("code"), "message": news.get("message")}})
                     if news.get("is_fatal"):

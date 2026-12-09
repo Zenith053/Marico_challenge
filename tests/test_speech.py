@@ -238,7 +238,7 @@ def test_sarvam_listens(sarvam):
     options = parse_qs(urlsplit(sarvam.request.path).query)
     assert options["language_code"] == ["hi-IN"] and options["sample_rate"] == ["16000"]
     terms = json.loads(options["keyterms"][0])
-    assert terms[:2] == ["Saffola Honey", "सफोला हनी"] and len(terms) == 50
+    assert terms[:2] == ["Saffola Honey", "x"] and len(terms) == 50  # no Hindi-script hints: they came back as words
     assert sarvam.request.headers["api-subscription-key"] == "secret-key" and "secret" not in sarvam.request.path
 
 
@@ -340,3 +340,42 @@ def test_without_a_service_the_page_uses_chrome(workbook):
     with TestClient(web.create_app(workbook)) as client:
         assert client.get("/api/shops").json()["speech"] is None
         assert client.post("/api/speak", json={"text": "a", "language": "hi-IN"}, headers=ORIGIN).status_code == 404
+
+
+PHANTOM = "पैराशूट नारियल तेल, पैराशूट हेयर क्रीम, सफोला हनी, सफोला पीनट बटर। हाँ।"  # in a quiet moment on a real call
+HINTS = ["Marico", "Parachute Coconut Oil", "Saffola Honey", "पैराशूट नारियल तेल", "पैराशूट हेयर क्रीम", "सफोला हनी", "सफोला पीनट बटर"]
+
+
+@pytest.mark.parametrize("text, names", [
+    (PHANTOM, 4),
+    ("Parachute Coconut Oil, Saffola Honey", 2),
+    ("सफोला हनी", 1),
+    ("सफोला हनी के 4 भेज दो", 0),  # a real order
+    ("Parachute Coconut Oil 10 bhej do", 0),
+    ("haan", 0),
+    ("सफोला हनीमून", 0),  # only part of a word
+])
+def test_lines_made_only_of_hints(text, names):
+    assert speech.hints_only(text, HINTS) == names
+
+
+def test_made_up_hints_never_reach_the_page(sarvam):
+    sarvam.answers = [
+        [{"event": "vad.speech_start", "utterance_idx": 0},
+         {"event": "transcript.partial", "utterance_idx": 0, "text": "पैराशूट नारियल तेल"},
+         {"event": "transcript.final", "utterance_idx": 0, "text": PHANTOM},
+         {"event": "vad.speech_start", "utterance_idx": 1},
+         {"event": "transcript.final", "utterance_idx": 1, "text": "सफोला हनी"},
+         {"event": "transcript.final", "utterance_idx": 1, "text": "सफोला हनी के 4 भेज दो"}],
+    ]
+    page = Page()
+    listener = page.listen(HINTS)
+    for chunk in SECOND * 2:
+        listener.hear(chunk)
+    Event().wait(0.5)
+    listener.close()
+    assert [(text, final) for text, final, _ in page.heard] == [
+        ("", True),  # the phantom line, so that the page shows nothing
+        ("सफोला हनी", True),  # one name can answer "which one?"
+        ("सफोला हनी के 4 भेज दो", True),
+    ]
