@@ -118,6 +118,9 @@ def _said_number(number: float, words: str) -> bool:
     return bool(said) and min(said) <= number <= max(said)
 
 
+_NO_BEFORE = {"not", "no", "don't", "dont", "never"}  # English puts "no" before the number it turns down
+
+
 def _said_exactly(number: float, words: str) -> bool:
     """He said this number, and not "9 nahi" or "नौ पीस नहीं"."""
     return number in _numbers_in(words, without_denied=True)
@@ -139,8 +142,10 @@ def _numbers_in(words: str, without_denied: bool = False) -> list[int]:
             said.append(value)
             at.append(i)
         tens = value is not None and not token.isdigit() and value >= 20 and value % 10 == 0
-    if without_denied:
-        said = [n for n, i in zip(said, at) if not any(_says_no(t) for t in tokens[i + 1 : i + 3])]
+    if without_denied:  # "10 nahi, 15" and "नौ पीस नहीं" say no after the number, "2, not 4" before it
+        said = [n for n, i in zip(said, at)
+                if not any(_says_no(t) and t not in _NO_BEFORE for t in tokens[i + 1 : i + 3])
+                and not any(t in _NO_BEFORE for t in tokens[max(0, i - 2) : i])]
     return said
 
 

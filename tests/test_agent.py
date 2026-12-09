@@ -476,6 +476,10 @@ def test_a_reply_written_in_advance_waits_if_other_tools_ran(data):
     ("पाँच भेज दो", "", 5, "ok"),
     ("9 nahi, 5 karo", "9 bhej doon?", 9, "ask_how_many"),
     ("9 nahi, 5 karo", "9 bhej doon?", 5, "ok"),
+    ("No, make the honey 2, not 4.", "Honey 4 pieces. Shall I place it?", 2, "ok"),  # DeepSeek's long call
+    ("No, make the honey 2, not 4.", "Honey 4 pieces. Shall I place it?", 4, "ask_how_many"),
+    ("4 नहीं, 5 कर दो", "", 4, "ask_how_many"),
+    ("4 नहीं, 5 कर दो", "", 5, "ok"),
     ("rehne do", "", 0, "ok"),  # removing needs no number
 ])
 def test_a_quantity_needs_his_number_or_his_yes_to_ours(call, words, asked, quantity, status):
