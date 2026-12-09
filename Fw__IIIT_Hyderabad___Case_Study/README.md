@@ -1,3 +1,5 @@
+> **Older build notes.** For what the project is now and how to run it, see the [README](../README.md) at the top of the repository.
+
 # Marico AI Telecalling Agent
 
 An AI sales agent that calls a General Trade retailer, talks in their language, recommends Marico products, and captures a confirmed order.
