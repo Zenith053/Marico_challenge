@@ -80,4 +80,5 @@ experiments/mysql_local.sh                       # starts MySQL under your user 
 | `sales_brain/` | Everything that doesn't need an AI: data loading and checks, call list, suggestions, stock, the database |
 | `experiments/` | Scenario runner, the script for a person to play the shopkeeper, MySQL helper |
 | `tests/` | Automated tests |
+| `submission/` | The solution and scalability slides, as PowerPoint and PDF |
 | `Fw__IIIT_Hyderabad___Case_Study/` | Marico's brief and synthetic data, and our earlier build notes |
