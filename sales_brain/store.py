@@ -557,7 +557,10 @@ class Store:
         try:
             with self._together():
                 for table in TABLE_ORDER:
-                    rows = old.execute(f"SELECT * FROM {table}").fetchall()
+                    try:
+                        rows = old.execute(f"SELECT * FROM {table}").fetchall()
+                    except ERRORS:  # an older file, made before this table
+                        continue
                     if not rows:
                         continue
                     columns = ", ".join(rows[0].keys())

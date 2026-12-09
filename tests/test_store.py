@@ -496,3 +496,15 @@ def test_a_call_reads_only_its_distributors_shops(calls, workbook):
     assert some.memory_of("R011") == Memory() and some.purchases["R011"] == workbook.purchases["R011"]  # not read
     assert some.retailers is workbook.retailers  # nothing changed, so worked-out lists can be kept
     assert store.update(workbook, shops=[]).memory == {}
+
+
+def test_saved_calls_move_to_another_database(calls, workbook, tmp_path):
+    calls.order(P001=10)
+    calls.store.close()
+    old = tmp_path / "old.db"
+    settings.DATABASE.rename(old) if isinstance(settings.DATABASE, Path) else None
+    if not old.exists():
+        pytest.skip("only from a SQLite file")
+    store = Store(workbook)
+    assert "1 calls" in store.copy_from(old) and len(store.orders()) == 1
+    assert store.stock("D001", "P001") == 124  # the stock it had, not the workbook's
