@@ -597,6 +597,8 @@ class Store:
                     into = self._db.pick("INSERT OR REPLACE INTO", "REPLACE INTO") if table == "stock" else "INSERT INTO"
                     self._db.executemany(f"{into} {table} ({columns}) VALUES ({values})", rows)
                     copied.append(f"{len(rows)} {table}")
+                # Calls from before the history existed have no end time, but they are all over.
+                self._db.execute("UPDATE calls SET ended_at = day WHERE ended_at IS NULL")
         finally:
             old.close()
         return f"Copied {', '.join(copied) or 'nothing'} from {path}"

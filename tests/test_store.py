@@ -508,3 +508,4 @@ def test_saved_calls_move_to_another_database(calls, workbook, tmp_path):
     store = Store(workbook)
     assert "1 calls" in store.copy_from(old) and len(store.orders()) == 1
     assert store.stock("D001", "P001") == 124  # the stock it had, not the workbook's
+    assert [call["call_id"] for call in store.history()] == ["call-1"]  # shown as over
