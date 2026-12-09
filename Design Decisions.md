@@ -96,7 +96,13 @@
 
 **Decision:** the same code runs on SQLite or MySQL, chosen by one setting. SQLite stays the default for the demo and the tests; MySQL is for real use. A call locks only the rows it changes: its own shop's records, and its distributor's stock of the products ordered while it saves.
 
-**Why:** SQLite locks the whole file for each write, so with 100 calls at once most saves failed, even with 1,000 shops. On MySQL, calls to different shops never wait for each other, and two calls still can't sell the same last units.
+**Why:** SQLite locks the whole file for each write, so with 100 calls at once a quarter or more of saves failed, even with 1,000 shops. On MySQL, calls to different shops never wait for each other, and two calls still can't sell the same last units. MySQL also stayed fast at 5 lakh shops, where SQLite slowed down even for a single call.
+
+**Consequences:**
+- **A server to run.** MySQL has to be started, backed up and watched, and it can be unreachable. The demo stays on SQLite so anyone can run it without setup, and a call that can't reach the database is refused with the reason instead of starting.
+- **Row locks can deadlock.** Two orders can each hold stock the other needs. Every call locks stock in the same order, and a save that MySQL stops is run again.
+- **Several call servers can share one database.** So which shop is on a call is kept in the database, not in one server's memory, and two servers can't call the same shop.
+- **Two databases to support.** Their SQL differs in places, so every change is tested on both.
 
 **Other options:** PostgreSQL would do the same job; we chose MySQL as asked. Keeping SQLite with longer waits works for a pilot, but calls then queue for one lock (17 s at 100 calls).
 
