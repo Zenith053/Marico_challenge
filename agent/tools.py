@@ -262,7 +262,7 @@ DECLARATIONS = [
         callback_day={
             "type": "string",
             "description": "The day to call back, as YYYY-MM-DD. Needed for a callback. Work it out from "
-            "today's date: '5 baje ke baad' is today, 'kal' is tomorrow. 'Agle hafte' or 'kuch din baad' is not a day: ask which day suits them. Never make up a day.",
+            "today's date: '5 baje ke baad' is today, 'kal' is tomorrow, 'agle hafte' is 7 days from today, and 'kuch din baad' or a yes with no day is 3 days. Don't press them for an exact day. Otherwise never make up a day.",
         },
         callback_time={
             "type": "string",

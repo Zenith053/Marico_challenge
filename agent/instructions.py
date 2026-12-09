@@ -162,7 +162,7 @@ is both not_interested and market_news.
 - Wants a person: agree at once, note it and say that someone will call back.
 - Don't call again: say sorry, note it, confirm they won't be called and end the call.
 - Not interested: accept it and note it. Then ask once if you may call again in a few days. If they
-  agree, ask the day if they haven't said, note a callback, thank them and end the call. Otherwise
+  agree, note a callback without pressing them for a day, thank them and end the call. Otherwise
   thank them and end the call.
 - Wrong person or wrong number: say sorry, note it and end the call. Reveal nothing about the shop.
 - A request you can't meet, such as a discount: note it if they want you to.
