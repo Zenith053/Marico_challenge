@@ -121,11 +121,50 @@ def test_broken_tool_arguments_reach_our_checks_as_empty():
     assert bot.answer([said("bas")]).requests == [ToolRequest("call-read_order", "read_order", {})]
 
 
-@pytest.mark.parametrize("problem", [http_error(503), http_error(429), TimeoutError(), reply("cut off", finish="length")])
+@pytest.mark.parametrize("problem", [http_error(503), http_error(429), TimeoutError()])
 def test_it_tries_again_after_a_temporary_problem(problem):
     bot, sent, waits = service(problem, reply("Namaste"))
     assert bot.answer([said("hello")]).text == "Namaste"
     assert len(sent) == 2 and waits == [WAITS_SECONDS[0]]
+
+
+@pytest.mark.parametrize("empty", [reply("cut off", finish="length"), reply(None)])
+def test_an_empty_answer_is_tried_again_at_once(empty):
+    bot, sent, waits = service(empty, reply("Namaste"), name="deepseek")
+    assert bot.answer([said("hello")]).text == "Namaste"
+    assert len(sent) == 2 and waits == []
+    assert {request["body"]["model"] for request in sent} == {MODELS["deepseek"][1]["model"]}
+
+
+def test_after_two_empty_answers_the_backup_model_answers_the_turn():
+    empty = reply(None, finish="length")
+    bot, sent, waits = service(empty, empty, reply("Namaste"), reply("Achha"), name="deepseek")
+    assert bot.answer([said("hello")]).text == "Namaste"
+    first, backup = MODELS["deepseek"][1]["model"], MODELS["deepseek"][1]["backup"]
+    assert [request["body"]["model"] for request in sent] == [first, first, backup] and waits == []
+    bot.answer([said("hello")])
+    assert sent[-1]["body"]["model"] == first  # the next turn starts with DeepSeek again
+
+
+def test_without_a_backup_it_keeps_its_own_model():
+    empty = reply(None)
+    bot, sent, _ = service(empty, empty, reply("Namaste"), name="sarvam")
+    bot.answer([said("hello")])
+    assert {request["body"]["model"] for request in sent} == {MODELS["sarvam"][1]["model"]}
+
+
+def test_only_empty_answers_end_quickly():
+    bot, sent, waits = service(*[reply(None)] * (len(WAITS_SECONDS) + 1), name="deepseek")
+    with pytest.raises(AIUnavailable, match="empty answer"):
+        bot.answer([said("hello")])
+    assert len(sent) == len(WAITS_SECONDS) + 1 and waits == []
+
+
+def test_no_wait_after_the_last_try():
+    bot, _, waits = service(reply(None), *[http_error(503)] * len(WAITS_SECONDS))
+    with pytest.raises(AIUnavailable):
+        bot.answer([said("hello")])
+    assert waits == list(WAITS_SECONDS[:-1])
 
 
 def test_it_gives_up_after_the_last_try():

@@ -64,9 +64,11 @@ MODELS = {
     # Made for voice agents in Indian languages, no thinking. About ₹10 on your Sarvam credit.
     "sarvam": ("chat", {"url": SARVAM, "model": "sarvam-105b-conversations", "key": "SARVAM_API_KEY",
                         "options": {"temperature": 0.3}}),
-    # DeepSeek V4.1 Flash, run by Sarvam with thinking off. About ₹14 on your Sarvam credit.
+    # DeepSeek V4.1 Flash, run by Sarvam with thinking off. About ₹14 on your Sarvam credit. Sarvam's
+    # own model answers a turn on which DeepSeek gives two empty answers.
     "deepseek": ("chat", {"url": SARVAM, "model": "deepseekv4.1-flash-1017", "key": "SARVAM_API_KEY",
-                          "options": {"temperature": 0.3, "reasoning_effort": "none"}}),
+                          "options": {"temperature": 0.3, "reasoning_effort": "none"},
+                          "backup": "sarvam-105b-conversations"}),
 }
 
 
