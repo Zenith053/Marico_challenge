@@ -109,7 +109,7 @@ def _says_no(words: str) -> bool:
 
 
 def _tool(name: str, description: str, **properties) -> dict:
-    optional = {"callback_day", "callback_time", "product_sku"}
+    optional = {"callback_day", "callback_time", "product_sku", "say_if_ok"}
     return {
         "type": "function",
         "name": name,
@@ -144,6 +144,13 @@ DECLARATIONS = [
             "description": "The unit the shopkeeper used, in English and singular: piece, dozen, litre, ml, "
             "kg, gram, box, carton or case. Use piece if they said only a number. Never convert it yourself.",
         },
+        say_if_ok={
+            "type": "string",
+            "description": "Your whole reply if the status is ok, in the language and script of the call: "
+            "that it is added, and what comes next, such as your next question. We say it at once, so you "
+            "needn't reply again. If the status isn't ok, it is never said and you reply after reading it. "
+            "With several set_item at once, give it only on the last one.",
+        },
     ),
     _tool(
         "same_as_last_time",
@@ -151,6 +158,13 @@ DECLARATIONS = [
         "same as last time. Say the units aloud so they can correct them. never_bought: ask how many they "
         "want. Other statuses are the same as for set_item.",
         sku=_SKU,
+        say_if_ok={
+            "type": "string",
+            "description": "Your whole reply if the status is ok, in the language and script of the call: "
+            "that it is added, and what comes next, such as your next question. We say it at once, so you "
+            "needn't reply again. If the status isn't ok, it is never said and you reply after reading it. "
+            "With several set_item at once, give it only on the last one.",
+        },
     ),
     _tool(
         "update_shelf",
@@ -165,9 +179,7 @@ DECLARATIONS = [
     _tool(
         "read_order",
         "Get the order and total to read back. Use it when the shopkeeper has finished ordering, and again "
-        "after any change. Say every item, size, quantity and the total, then ask for a clear yes. But if the "
-        "answer has `changed`, they have already heard the rest: say only those items and the new total, then "
-        "ask. There, 0 units means it was removed.",
+        "after any change. Say every item, size, quantity and the total, every time, then ask for a clear yes.",
     ),
     _tool(
         "confirm_order",
@@ -272,6 +284,7 @@ class Toolbox:
     def run(self, name: str, arguments: dict | None) -> dict:
         arguments = arguments or {}
         problem = _check(name, arguments)
+        arguments = {key: value for key, value in arguments.items() if key != "say_if_ok"}  # for Conversation
         if problem:
             logs.call_event(self._call.call_id, "bad_tool_request", tool=name, problem=problem)
             return {"status": "bad_request", "problem": problem}
@@ -289,8 +302,6 @@ class Toolbox:
             elif self._read_again:
                 too_early = "read_back_first"
             arguments = {}  # their_answer was only for this check
-        elif name == "read_order":
-            arguments = {"whole": self._read_again or self._read_this_turn}  # or he hasn't heard it all yet
         elif name == "update_shelf" and not self._counted(arguments["units_left"]):
             too_early = "no_number"
         elif name == "note_reaction" and not self._are_his(arguments["their_words"]):

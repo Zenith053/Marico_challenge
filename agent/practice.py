@@ -64,7 +64,6 @@ _PHRASES = {
     "no_order": ("Theek hai, abhi koi order nahi. Dhanyavaad!", "ठीक है, अभी कोई order नहीं। धन्यवाद!"),
     "item": ("{product} ke {units} piece", "{product} के {units} piece"),
     "read": ("Aapka order: {items}. Total {total} rupaye. Confirm kar doon?", "आपका order: {items}। Total {total} रुपये। Confirm कर दूँ?"),
-    "read_changes": ("{items}. Ab total {total} rupaye. Confirm kar doon?", "{items}। अब total {total} रुपये। Confirm कर दूँ?"),
     "placed": ("Shukriya, order confirm ho gaya.", "शुक्रिया, order confirm हो गया।"),
     "change": ("Kya badalna hai?", "क्या बदलना है?"),
     "ask_pieces": ("{product} kitne piece chahiye? Box ka size mujhe nahi pata.", "{product} कितने piece चाहिए? Box का size मुझे नहीं पता।"),
@@ -232,9 +231,9 @@ class PracticeAI:
             self._read = True
             items = ", ".join(
                 self._phrase("item", product=f"{i['product']} {i['pack_size']}", units=i["units"])
-                for i in result.get("changed", result["items"])
+                for i in result["items"]
             )
-            return _say(self._phrase("read_changes" if "changed" in result else "read", items=items, total=f"{result['total_inr']:,}"))
+            return _say(self._phrase("read", items=items, total=f"{result['total_inr']:,}"))
         if name == "confirm_order":
             if result["status"] == "ok":
                 return self._goodbye("placed")

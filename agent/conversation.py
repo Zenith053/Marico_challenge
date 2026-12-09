@@ -28,6 +28,13 @@ class ToolUse:
     answer: dict
 
 
+def _ready_reply(requests) -> str:
+    """The reply the AI wrote in advance, if it only added items and gave one."""
+    if not all(request.name in ("set_item", "same_as_last_time") for request in requests):
+        return ""
+    return str(requests[-1].arguments.get("say_if_ok") or "").strip()
+
+
 class CallEnded(Exception):
     """He hung up while the AI was still working on its reply."""
 
@@ -112,8 +119,8 @@ class Conversation:
             if self._ended:
                 raise CallEnded
             self._history += answer.steps
-            reply.text = f"{reply.text} {self._less_ji(answer.text)}".strip()
             if not answer.requests:
+                reply.text = f"{reply.text} {self._less_ji(answer.text)}".strip()
                 return reply
             closing, all_ok = "", True
             for request in answer.requests:
@@ -126,6 +133,17 @@ class Conversation:
                 all_ok = all_ok and result["status"] == "ok"
                 if request.name == "end_call" and all_ok:
                     closing = self._less_ji(request.arguments["closing_line"].strip())
+            ready = _ready_reply(answer.requests) if all_ok else ""
+            # Its words along with tools are said only if they all went through, or they could say
+            # "added" for something that wasn't. Otherwise it gets the results and replies again.
+            if all_ok and not ready:
+                reply.text = f"{reply.text} {self._less_ji(answer.text)}".strip()
+            if ready:
+                # It wrote its reply in advance, and everything went through, so we save a request.
+                text = self._less_ji(ready)
+                self._history.append({"type": "model_output", "content": [{"type": "text", "text": text}]})
+                reply.text = f"{reply.text} {text}".strip()
+                return reply
             if closing and all_ok:  # the goodbye has been said, so the AI needn't speak again
                 reply.closing = closing
                 return reply

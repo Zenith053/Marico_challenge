@@ -123,17 +123,13 @@ class LiveCall:
             answer = {"status": "never_bought" if sku in self._data.products else "unknown_product"}
         return self._done("same_as_last_time", answer, sku=sku)
 
-    def read_order(self, whole: bool = True) -> dict:
+    def read_order(self) -> dict:
         """Get the order to read back to him before he confirms it.
 
-        ok: say every item and the total, then ask him to confirm. If he has already heard it all
-        (`whole` is False) and then changed something, `changed` has what to say instead.
-        empty: nothing is ordered.
+        ok: say every item and the total, then ask him to confirm. Every time, also after a
+        correction, so that he hears exactly what he is agreeing to. empty: nothing is ordered.
         """
         answer = {"status": "ok" if self._order else "empty"} | self._items()
-        if not whole and self._order and self._read_back and self._read_back != self._order:
-            skus = [sku for sku in self._read_back | self._order if self._read_back.get(sku) != self._order.get(sku)]
-            answer["changed"] = [self._item(sku) for sku in skus]
         self._read_back = dict(self._order)
         return self._done("read_order", answer, total_inr=self._total())
 

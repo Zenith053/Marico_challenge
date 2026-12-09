@@ -157,14 +157,14 @@ def test_a_yes_with_a_no_in_it_is_checked_only_once(tools, call):
     assert tools.run("confirm_order", YES)["status"] == "ok"
 
 
-@pytest.mark.parametrize("missed, changes_only", [("", True), ("Saffola Honey 4. Confirm kar doon?", False)])
-def test_he_hears_the_whole_order_once(tools, missed, changes_only):
+@pytest.mark.parametrize("missed", ["", "Saffola Honey 4. Confirm kar doon?"])
+def test_he_hears_the_whole_order_after_a_correction(tools, missed):
     tools.run("set_item", ADD_10)
     tools.run("set_item", ADD_10 | {"sku": "P019", "quantity": 4})
     tools.run("read_order", {})
     tools.shopkeeper_spoke("nahi, Parachute 5 karo", missed)
     assert tools.run("set_item", ADD_10 | {"quantity": 5})["status"] == "ok"
-    assert ("changed" in tools.run("read_order", {})) == changes_only
+    assert [i["units"] for i in tools.run("read_order", {})["items"]] == [5, 4]
     tools.shopkeeper_spoke("haan")
     assert tools.run("confirm_order", YES)["order"]["total_inr"] == 1600
 
@@ -414,3 +414,47 @@ def test_the_key_comes_from_the_env_file(tmp_path, monkeypatch):
         gemini.read_key()
     (tmp_path / ".env").write_text('OTHER=1\nGEMINI_API_KEY="abc"\n')
     assert gemini.read_key() == "abc"
+
+
+# One request instead of two when an item is added
+
+def adds(quantity, say_if_ok, sku="P001"):
+    return uses("set_item", {"sku": sku, "quantity": quantity, "unit": "piece", "say_if_ok": say_if_ok})
+
+
+def test_a_reply_written_in_advance_saves_a_request(data):
+    ai = ScriptedAI(speaks("Namaste ji"), adds(10, "10 likh diye. Aur kuch?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    reply = talk.say("Parachute 500 ml 10 bhej do")
+    assert reply.text == "10 likh diye. Aur kuch?" and len(ai.seen) == 2  # no third request
+    assert talk.call.current_order()["total_inr"] == 1760
+    assert talk._history[-1] == {"type": "model_output", "content": [{"type": "text", "text": "10 likh diye. Aur kuch?"}]}
+
+
+def test_a_reply_written_in_advance_is_dropped_if_the_item_was_not_added(data):
+    ai = ScriptedAI(speaks("Namaste ji"), adds(90, "90 likh diye."), speaks("90? Aam taur pe 9 lete hain."),
+                    adds(90, "Theek hai, 90 likh diye."))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    reply = talk.say("Parachute 90 ml 90 bhej do")
+    assert reply.text == "90? Aam taur pe 9 lete hain." and reply.tools[0].answer["status"] == "check_quantity"
+    # The words it wrote in advance differ, but it is the same request, so he has confirmed it.
+    assert talk.say("haan 90").text == "Theek hai, 90 likh diye."
+    assert talk.call.current_order()["items"][0]["units"] == 90
+
+
+def test_words_alongside_a_tool_that_failed_are_not_said(data):
+    ai = ScriptedAI(speaks("Namaste ji"), uses("set_item", ADD_10 | {"quantity": 500}, "500 add kar diye"), speaks("500? Pakka?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("Parachute 500").text == "500? Pakka?"
+
+
+def test_a_reply_written_in_advance_waits_if_other_tools_ran(data):
+    both = Answer("", [ToolRequest("a", "set_item", {**ADD_10, "say_if_ok": "10 likh diye."}),
+                       ToolRequest("b", "read_order", {})], [])
+    ai = ScriptedAI(speaks("Namaste ji"), both, speaks("Order: ..."))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("Parachute 10, bas").text == "Order: ..."

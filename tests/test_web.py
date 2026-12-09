@@ -143,13 +143,14 @@ def test_a_read_back_he_talked_over_is_read_again(page):
         assert phone.tools[-1]["order"]["status"] == "confirmed"
 
 
-def test_after_a_correction_he_hears_only_the_change(page):
+def test_after_a_correction_he_hears_the_whole_order_again(page):
     with dial(page) as socket:
         phone = Phone(socket)
         phone.hear()
         phone.say("Parachute 500 ml 10 aur Saffola Honey 4")
         assert "Saffola Honey" in phone.say("bas")
-        assert phone.say("nahi, Parachute 500 ml 5") == "Parachute Coconut Oil 500 ml ke 5 piece. Ab total 1,600 rupaye. Confirm kar doon?"
+        again = phone.say("nahi, Parachute 500 ml 5")
+        assert "Parachute Coconut Oil 500 ml ke 5 piece" in again and "Saffola Honey" in again and "1,600" in again
         phone.say("haan")
         assert phone.tools[-1]["order"]["status"] == "confirmed"
 
