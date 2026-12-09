@@ -29,6 +29,30 @@ _NO_WORDS = {
 }
 
 
+# "Yes" and "go ahead", as the call page knows them. Whole words only.
+_YES_WORDS = {
+    unicodedata.normalize("NFC", word) for word in (
+        "haan han haa ha haanji ji yes yeah ok okay theek thik sahi bilkul chalega done sure bhej bhejo bhejiye "
+        "bhijwa daal dal dalo dijiye kijiye kardo confirm हां हाँ हा हांजी जी यस ओके ठीक सही बिल्कुल बिलकुल चलेगा "
+        "भेज भेजो भेजिए भेजिये भिजवा डाल डालो डालिए दीजिए कीजिए कंफर्म कन्फर्म "
+        "ஆமா ஆமாம் ஆமாங்க சரி சரிங்க ஓகே பண்ணுங்க அனுப்புங்க போடுங்க "
+        "అవును అవునండి సరే సరేనండి అలాగే ఓకే చేయండి పంపండి పంపించండి "
+        "ಹೌದು ಹೌದ್ರಿ ಸರಿ ಆಯ್ತು ಓಕೆ ಮಾಡಿ ಕಳಿಸಿ ಕಳುಹಿಸಿ "
+        "അതെ ശരി ഉവ്വ് ഓക്കേ ഓകെ ചെയ്തോളൂ ചെയ്യൂ അയച്ചോളൂ അയക്കൂ "
+        "हो होय बरं बरोबर चालेल ठीके करा पाठवा द्या "
+        "હા હાજી સારું બરાબર ઠીક ઓકે કરો મોકલો આપો "
+        "হ্যাঁ হ্যা হাঁ জি ঠিক ওকে করুন দিন পাঠান "
+        "ହଁ ଆଜ୍ଞା ହଉ ଠିକ ଓକେ କରନ୍ତୁ ଦିଅନ୍ତୁ ପଠାନ୍ତୁ "
+        "হয় অঁ বাৰু কৰক দিয়ক পঠাওক"
+    ).split()
+}
+
+
+def _says_yes(words: str) -> bool:
+    plain = re.sub("[\u200b-\u200d]", "", unicodedata.normalize("NFC", words)).lower()
+    return not _YES_WORDS.isdisjoint(re.split(r"[^\w\u0900-\u0963\u0966-\u0dff]+", plain))
+
+
 # Numbers as words. Speech recognition mostly writes digits. We wrote all but Hindi and English
 # ourselves, so native speakers should check them.
 _NUMBER_WORDS = {
@@ -90,16 +114,34 @@ _NUMBERS = {
 
 def _said_number(number: float, words: str) -> bool:
     """He said this number, or a range around it such as "10-12"."""
-    said = [int(digits) for digits in re.findall(r"\d+", words)]
-    for word in re.sub(r"[.,!?;:\"'()।…-]", " ", unicodedata.normalize("NFC", words).lower()).split():  # in order
-        value = _NUMBERS.get(word)
-        if value is None:
-            continue
-        if value < 10 and said and said[-1] >= 20 and said[-1] % 10 == 0:
-            said[-1] += value  # "ఇరవై ఐదు", twenty five
-        else:
-            said.append(value)
+    said = _numbers_in(words)
     return bool(said) and min(said) <= number <= max(said)
+
+
+def _said_exactly(number: float, words: str) -> bool:
+    """He said this number, and not "9 nahi" or "नौ पीस नहीं"."""
+    return number in _numbers_in(words, without_denied=True)
+
+
+def _numbers_in(words: str, without_denied: bool = False) -> list[int]:
+    """The numbers in what was said, as digits or as words, in order."""
+    text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", unicodedata.normalize("NFC", words).lower())
+    tokens = re.findall(r"\d+|[^\s\d.,!?;:\"'()।…-]+", text)
+    said, at, tens = [], [], False  # tens: the last word was "twenty", "thirty" and so on
+    for i, token in enumerate(tokens):
+        value = int(token) if token.isdigit() else _NUMBERS.get(token)
+        if value is not None and tens and not token.isdigit() and value < 10:
+            said[-1] += value  # "ఇరవై ఐదు", twenty five
+            at[-1] = i
+            tens = False
+            continue
+        if value is not None:
+            said.append(value)
+            at.append(i)
+        tens = value is not None and not token.isdigit() and value >= 20 and value % 10 == 0
+    if without_denied:
+        said = [n for n, i in zip(said, at) if not any(_says_no(t) for t in tokens[i + 1 : i + 3])]
+    return said
 
 
 def _says_no(words: str) -> bool:
@@ -133,7 +175,8 @@ DECLARATIONS = [
         "say usual_units, and ask if the number is right: '75? Aap aam taur pe 5 lete hain, 75 hi bhejun?' "
         "If usual_of is his_other_products, they have never bought it, so say it is their first order of it "
         "instead of a usual amount. If they say yes, send the same request again. "
-        "not_in_order: it wasn't in the order, so there is nothing to remove.",
+        "not_in_order: it wasn't in the order, so there is nothing to remove. "
+        "ask_how_many: they haven't said this number, or yes to it, so ask how many they want.",
         sku=_SKU,
         quantity={
             "type": "number",
@@ -259,6 +302,7 @@ class Toolbox:
         self._call = call
         self._words = ""  # what he said last
         self._words_before = ""  # what he said before that
+        self._asked = ""  # what he heard us say just before his words
         self._all_words: set[str] = set()  # everything he has said on this call
         self._read_this_turn = False
         self._read_again = False  # he interrupted the read-back, so he hasn't heard the whole order
@@ -266,16 +310,18 @@ class Toolbox:
         self._asked_again = False  # he is answering after we doubted his yes
         self._unusual: list[dict] = []  # quantities to check with him before adding them
 
-    def shopkeeper_spoke(self, words: str, missed: str = "", also_said: str = "") -> None:
+    def shopkeeper_spoke(self, words: str, missed: str = "", also_said: str = "", asked: str = "") -> None:
         """Start a new turn. Anything that needed an answer can now go ahead.
 
         `missed` is the part of our last reply that he may not have heard. `also_said` is what we
         said after it. If that wasn't a question, his yes may be to that and not to the order.
+        `asked` is what he heard us say, so that a yes can agree to a number in it.
         """
         unheard = missed and not _only_the_question(missed)
         if self._read_this_turn and (unheard or (also_said and not also_said.endswith("?"))):
             self._read_again = True
         self._words_before, self._words = self._words, words
+        self._asked = asked
         self._all_words |= _split(words)
         self._read_this_turn = False
         self._asked_again, self._doubted = self._doubted, False
@@ -308,6 +354,8 @@ class Toolbox:
             too_early = "not_their_words"
         elif name == "set_item" and arguments in self._unusual:
             too_early = "check_quantity"
+        elif name == "set_item" and not self._agreed(arguments["quantity"]):
+            too_early = "ask_how_many"
         if too_early:
             logs.call_event(self._call.call_id, "tool_blocked", tool=name, status=too_early)
             return {"status": too_early}
@@ -322,6 +370,14 @@ class Toolbox:
         if answer["status"] == "check_quantity":
             self._unusual.append(arguments)
         return answer
+
+    def _agreed(self, quantity) -> bool:
+        """He said this number, or yes to it. Sarvam's AI once took "it sold very well" as a yes to 6."""
+        if type(quantity) not in (int, float) or quantity == 0:  # "rehne do" removes it without a number
+            return True
+        if _said_exactly(quantity, f"{self._words_before} {self._words}"):
+            return True
+        return _said_exactly(quantity, self._asked) and _says_yes(self._words) and not _says_no(self._words)
 
     def _counted(self, units_left) -> bool:
         """Gemini once made up a count when he only said that he would have to look."""

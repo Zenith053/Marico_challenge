@@ -26,7 +26,9 @@ def call(data):
 
 @pytest.fixture
 def tools(call):
-    return Toolbox(call)
+    toolbox = Toolbox(call)
+    toolbox.shopkeeper_spoke("Parachute 10, Honey 4")  # set_item needs a number he said
+    return toolbox
 
 
 ADD_10 = {"sku": "P001", "quantity": 10, "unit": "piece"}
@@ -205,6 +207,7 @@ def test_the_call_cannot_end_while_an_order_is_open(tools):
 
 
 def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
+    tools.shopkeeper_spoke("Parachute 100 bhej do")
     many = ADD_10 | {"quantity": 100}
     assert tools.run("set_item", many)["status"] == "check_quantity"
     assert tools.run("set_item", many)["status"] == "check_quantity"
@@ -214,6 +217,7 @@ def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
 
 
 def test_he_can_correct_an_unusual_quantity_in_the_same_breath(tools):
+    tools.shopkeeper_spoke("Parachute 100, nahi nahi 10")
     tools.run("set_item", ADD_10 | {"quantity": 100})
     assert tools.run("set_item", ADD_10)["status"] == "ok"
 
@@ -458,3 +462,70 @@ def test_a_reply_written_in_advance_waits_if_other_tools_ran(data):
     talk = Conversation(data, "R003", "test-call", ai=ai)
     talk.start()
     assert talk.say("Parachute 10, bas").text == "Order: ..."
+
+
+# What it says must be true: numbers he agreed to, and amounts that are in the order
+
+@pytest.mark.parametrize("words, asked, quantity, status", [
+    ("यह बहुत बढ़िया चला था", "Nihar 500 ml के 6 piece भेज दूँ?", 6, "ask_how_many"),  # Sarvam's AI took this as yes
+    ("haan bhej do", "Nihar 500 ml के 6 piece भेज दूँ?", 6, "ok"),
+    ("हाँ, नौ पीस नहीं", "9 piece भेज दूँ?", 9, "ask_how_many"),
+    ("haan", "Kitne piece bhejun?", 6, "ask_how_many"),  # a yes, but to no number
+    ("haan", "6 piece bhej doon?", 8, "ask_how_many"),
+    ("5 piece", "Kitne bhejun?", 5, "ok"),
+    ("पाँच भेज दो", "", 5, "ok"),
+    ("9 nahi, 5 karo", "9 bhej doon?", 9, "ask_how_many"),
+    ("9 nahi, 5 karo", "9 bhej doon?", 5, "ok"),
+    ("rehne do", "", 0, "ok"),  # removing needs no number
+])
+def test_a_quantity_needs_his_number_or_his_yes_to_ours(call, words, asked, quantity, status):
+    tools = Toolbox(call)
+    tools.shopkeeper_spoke(words, asked=asked)
+    if quantity == 0:
+        call.set_item("P018", 6)
+    assert tools.run("set_item", {"sku": "P018", "quantity": quantity, "unit": "piece"})["status"] == status
+
+
+def test_a_yes_counts_only_for_a_number_he_heard(data):
+    ai = ScriptedAI(speaks("Namaste"), speaks("Achha. Nihar 500 ml ke 6 piece bhej doon?"),
+                    uses("set_item", {"sku": "P018", "quantity": 6, "unit": "piece"}), speaks("Kitne bhejun?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    talk.say("haan bolo")
+    reply = talk.say("haan", heard=6)  # he cut in after "Achha."
+    assert reply.tools[0].answer["status"] == "ask_how_many" and reply.text == "Kitne bhejun?"
+
+
+def test_a_made_up_total_is_never_said(data):
+    ai = ScriptedAI(speaks("Namaste"), uses("set_item", ADD_10), speaks("10 Parachute. Total 4608 रुपये। Place kar doon?"),
+                    uses("read_order"), speaks("10 Parachute, ₹1,760. Place kar doon?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    reply = talk.say("Parachute 10 bhej do")
+    assert reply.text == "10 Parachute, ₹1,760. Place kar doon?"
+    note = ai.seen[3][-1]["content"][0]["text"]
+    assert "₹4608" in note and "₹1760" in note and "read_order" in note
+
+
+def test_prices_and_item_values_may_be_said(data):
+    ai = ScriptedAI(speaks("Namaste"), adds(10, "10 likh diye, 1760 rupaye ke. Ek piece ₹176 ka hai. Aur kuch?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("Parachute 10").text == "10 likh diye, 1760 rupaye ke. Ek piece ₹176 ka hai. Aur kuch?"
+
+
+def test_a_ready_reply_with_a_wrong_total_is_asked_again(data):
+    ai = ScriptedAI(speaks("Namaste"), adds(10, "10 likh diye. Total 2000 rupaye. Aur kuch?"), speaks("10 likh diye. Aur kuch?"))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("Parachute 10").text == "10 likh diye. Aur kuch?"
+    assert talk.call.current_order()["total_inr"] == 1760  # the item was added once
+
+
+def test_a_total_still_wrong_after_two_notes_is_cut(data):
+    wrong = "Order ho gaya. Total 999 rupaye. Aur kuch?"
+    ai = ScriptedAI(speaks("Namaste"), speaks(wrong), speaks(wrong), speaks(wrong))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("kitna hua?").text == "Order ho gaya. Aur kuch?"
+    assert len(ai.seen) == 4

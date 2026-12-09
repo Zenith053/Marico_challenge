@@ -274,6 +274,15 @@ class LiveCall:
         self.confirmed_order = order
         return {"status": "ok" if self._order else "cancelled", "order": self.confirmed_order}
 
+    def total_inr(self) -> float:
+        return self._total()
+
+    def known_amounts(self) -> set[int]:
+        """Rupee amounts that are true right now: the total, each item's value and every price."""
+        amounts = {self._total(), *(product.price_inr for product in self._data.products.values())}
+        amounts |= {units * self._data.products[sku].price_inr for sku, units in self._order.items()}
+        return {round(amount) for amount in amounts}
+
     def _items(self) -> dict:
         return {"items": [self._item(sku) for sku in self._order], "total_inr": self._total()}
 
