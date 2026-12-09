@@ -1,5 +1,8 @@
 """The call page with the practice AI. Nothing is sent to Gemini."""
 
+import re
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -300,3 +303,15 @@ def test_after_hanging_up_the_ai_cannot_change_the_order(workbook):
     with pytest.raises(CallEnded):
         talk.say("Parachute 5")
     assert talk.call.current_order()["status"] == "empty"
+
+
+def test_the_page_has_its_own_lines_in_every_language():
+    page = (Path(web.__file__).parent / "page.html").read_text()
+    languages = re.findall(r"(\w+): \"\w\w-IN\"", page.split("const LANGUAGES = {")[1].split("};")[0])
+    fillers = page.split("const FILLERS = {")[1].split("\n};")[0]
+    blocks = dict(re.findall(r"^  (\w+): \{(.*?)\},?$", fillers, re.M | re.S))
+    assert len(languages) == 11 and set(languages) == set(blocks)
+    for language, block in blocks.items():
+        for kind in ("wait", "stock", "added", "item", "and", "longer", "calm", "confirm", "hello", "leave", "bye"):
+            assert f"{kind}: " in block, (language, kind)
+        assert block.count("{items}") == 2 and "{product}" in block and "{units}" in block, language

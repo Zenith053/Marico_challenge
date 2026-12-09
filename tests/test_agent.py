@@ -62,6 +62,17 @@ def test_every_declared_tool_exists_and_runs(call):
     ("", "10-12 honge", 11, True),
     ("chaar bache hain", "bada wala", 4, True),  # we asked which size
     ("", "khatam ho gaya", 0, True),
+    ("", "பத்து இருக்கு", 10, True),  # Tamil
+    ("", "ఇరవై ఐదు ఉన్నాయి", 25, True),  # Telugu, twenty five as two words
+    ("", "ಹತ್ತು ಇದೆ", 10, True),  # Kannada
+    ("", "പത്ത് ഉണ്ട്", 10, True),  # Malayalam
+    ("", "দশটা আছে", 10, False),  # Bengali with an ending we don't know: not saved, so the AI asks
+    ("", "দশ আছে", 10, True),
+    ("", "ছয় আছে", 6, True),  # a letter that can be written two ways
+    ("", "दहा आहेत", 10, True),  # Marathi
+    ("", "દસ છે", 10, True),  # Gujarati
+    ("", "ଦଶ ଅଛି", 10, True),  # Odia
+    ("", "দহ আছে", 10, True),  # Assamese
 ])
 def test_the_ai_cannot_make_up_what_is_left(tools, before, words, units, saved):
     tools.shopkeeper_spoke(before)

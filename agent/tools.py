@@ -29,21 +29,76 @@ _NO_WORDS = {
 }
 
 
-# Numbers as words, for the languages we can check. Speech recognition mostly writes digits.
-_NUMBERS = {
-    word: number for number, words in {
+# Numbers as words. Speech recognition mostly writes digits. We wrote all but Hindi and English
+# ourselves, so native speakers should check them.
+_NUMBER_WORDS = {
+    "Hindi and English": {
         1: "ek one एक", 2: "do two दो", 3: "teen tin three तीन", 4: "char chaar four चार", 5: "paanch panch five पांच पाँच",
         6: "chhe chah cheh six छह छः छे", 7: "saat sat seven सात", 8: "aath ath eight आठ", 9: "nau nine नौ", 10: "das dus ten दस",
         11: "gyarah eleven ग्यारह", 12: "barah baarah twelve dozen darjan बारह दर्जन", 15: "pandrah fifteen पंद्रह पन्द्रह",
         20: "bees bis twenty बीस", 25: "pachees pachis पच्चीस", 30: "tees thirty तीस", 40: "chalis chaalis forty चालीस",
         50: "pachas pachaas fifty पचास", 100: "sau hundred सौ",
-    }.items() for word in words.split()
+    },
+    "Marathi": {
+        1: "एक", 2: "दोन", 3: "तीन", 4: "चार", 5: "पाच", 6: "सहा", 7: "सात", 8: "आठ", 9: "नऊ", 10: "दहा",
+        11: "अकरा", 12: "बारा डझन", 15: "पंधरा", 20: "वीस", 25: "पंचवीस", 30: "तीस", 40: "चाळीस", 50: "पन्नास", 100: "शंभर",
+    },
+    "Gujarati": {
+        1: "એક", 2: "બે", 3: "ત્રણ", 4: "ચાર", 5: "પાંચ", 6: "છ", 7: "સાત", 8: "આઠ", 9: "નવ", 10: "દસ",
+        11: "અગિયાર", 12: "બાર ડઝન", 15: "પંદર", 20: "વીસ", 25: "પચીસ", 30: "ત્રીસ", 40: "ચાલીસ", 50: "પચાસ", 100: "સો",
+    },
+    "Bengali": {  # নয় also means "isn't", which could rarely be read as 9
+        1: "এক", 2: "দুই দু", 3: "তিন", 4: "চার", 5: "পাঁচ", 6: "ছয়", 7: "সাত", 8: "আট", 9: "নয়", 10: "দশ",
+        11: "এগারো", 12: "বারো ডজন", 15: "পনেরো", 20: "কুড়ি বিশ", 25: "পঁচিশ", 30: "তিরিশ ত্রিশ", 40: "চল্লিশ",
+        50: "পঞ্চাশ", 100: "একশো",
+    },
+    "Assamese": {
+        1: "এক", 2: "দুই", 3: "তিনি", 4: "চাৰি", 5: "পাঁচ", 6: "ছয়", 7: "সাত", 8: "আঠ", 9: "ন", 10: "দহ",
+        11: "এঘাৰ", 12: "বাৰ ডজন", 15: "পোন্ধৰ", 20: "বিছ কুৰি", 25: "পঁচিশ", 30: "ত্ৰিশ", 40: "চল্লিশ", 50: "পঞ্চাশ", 100: "এশ",
+    },
+    "Odia": {
+        1: "ଏକ", 2: "ଦୁଇ", 3: "ତିନି", 4: "ଚାରି", 5: "ପାଞ୍ଚ", 6: "ଛଅ", 7: "ସାତ", 8: "ଆଠ", 9: "ନଅ", 10: "ଦଶ",
+        11: "ଏଗାର", 12: "ବାର ଡଜନ", 15: "ପନ୍ଦର", 20: "କୋଡ଼ିଏ", 25: "ପଚିଶ", 30: "ତିରିଶ", 40: "ଚାଳିଶ", 50: "ପଚାଶ", 100: "ଶହେ",
+    },
+    "Tamil": {
+        1: "ஒன்று ஒண்ணு ஒரு", 2: "இரண்டு ரெண்டு", 3: "மூன்று மூணு", 4: "நான்கு நாலு", 5: "ஐந்து அஞ்சு", 6: "ஆறு",
+        7: "ஏழு", 8: "எட்டு", 9: "ஒன்பது", 10: "பத்து", 11: "பதினொன்று பதினொண்ணு", 12: "பன்னிரண்டு பன்னெண்டு டஜன்",
+        15: "பதினைந்து பதினஞ்சு", 20: "இருபது", 25: "இருபத்தைந்து இருபத்தஞ்சு", 30: "முப்பது", 40: "நாற்பது",
+        50: "ஐம்பது", 100: "நூறு",
+    },
+    "Telugu": {
+        1: "ఒకటి ఒక", 2: "రెండు", 3: "మూడు", 4: "నాలుగు", 5: "ఐదు అయిదు", 6: "ఆరు", 7: "ఏడు", 8: "ఎనిమిది",
+        9: "తొమ్మిది", 10: "పది", 11: "పదకొండు", 12: "పన్నెండు డజన్", 15: "పదిహేను", 20: "ఇరవై", 30: "ముప్పై",
+        40: "నలభై", 50: "యాభై", 100: "వంద",
+    },
+    "Kannada": {
+        1: "ಒಂದು", 2: "ಎರಡು", 3: "ಮೂರು", 4: "ನಾಲ್ಕು", 5: "ಐದು", 6: "ಆರು", 7: "ಏಳು", 8: "ಎಂಟು", 9: "ಒಂಬತ್ತು",
+        10: "ಹತ್ತು", 11: "ಹನ್ನೊಂದು", 12: "ಹನ್ನೆರಡು ಡಜನ್", 15: "ಹದಿನೈದು", 20: "ಇಪ್ಪತ್ತು", 25: "ಇಪ್ಪತ್ತೈದು",
+        30: "ಮೂವತ್ತು", 40: "ನಲವತ್ತು", 50: "ಐವತ್ತು", 100: "ನೂರು",
+    },
+    "Malayalam": {
+        1: "ഒന്ന് ഒരു", 2: "രണ്ട്", 3: "മൂന്ന്", 4: "നാല്", 5: "അഞ്ച്", 6: "ആറ്", 7: "ഏഴ്", 8: "എട്ട്", 9: "ഒമ്പത്",
+        10: "പത്ത്", 11: "പതിനൊന്ന്", 12: "പന്ത്രണ്ട് ഡസൻ", 15: "പതിനഞ്ച്", 20: "ഇരുപത്", 25: "ഇരുപത്തഞ്ച്",
+        30: "മുപ്പത്", 40: "നാൽപത്", 50: "അമ്പത്", 100: "നൂറ്",
+    },
+}
+_NUMBERS = {
+    unicodedata.normalize("NFC", word): number
+    for language in _NUMBER_WORDS.values() for number, words in language.items() for word in words.split()
 }
 
 
 def _said_number(number: float, words: str) -> bool:
     """He said this number, or a range around it such as "10-12"."""
-    said = [int(digits) for digits in re.findall(r"\d+", words)] + [_NUMBERS[w] for w in _split(words) if w in _NUMBERS]
+    said = [int(digits) for digits in re.findall(r"\d+", words)]
+    for word in re.sub(r"[.,!?;:\"'()।…-]", " ", unicodedata.normalize("NFC", words).lower()).split():  # in order
+        value = _NUMBERS.get(word)
+        if value is None:
+            continue
+        if value < 10 and said and said[-1] >= 20 and said[-1] % 10 == 0:
+            said[-1] += value  # "ఇరవై ఐదు", twenty five
+        else:
+            said.append(value)
     return bool(said) and min(said) <= number <= max(said)
 
 
