@@ -166,13 +166,15 @@ def test_set_item_checks_an_unusual_quantity_once(call):
     assert call.set_item("P001", 27)["status"] == "ok"
     answer = call.set_item("P001", 90)
     assert (answer["status"], answer["heard_units"], answer["units"]) == ("check_quantity", 90, 27)
+    assert (answer["usual_units"], answer["usual_of"]) == (9, "this_product")  # so the AI can say it
     assert call.set_item("P001", 90)["units"] == 90  # he said yes
 
 
 def test_set_item_checks_a_large_quantity_of_something_he_never_bought(call):
     # He usually takes about 10 of a product, so anything over 30 is unusual.
     assert call.set_item("P020", 30)["status"] == "ok"
-    assert call.set_item("P020", 65)["status"] == "check_quantity"
+    answer = call.set_item("P020", 65)
+    assert (answer["status"], answer["usual_units"], answer["usual_of"]) == ("check_quantity", 10, "his_other_products")
     assert call.set_item("P020", 65)["units"] == 65  # he said yes
 
 

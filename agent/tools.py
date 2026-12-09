@@ -74,8 +74,10 @@ DECLARATIONS = [
         "changes a quantity, or agrees to yours. The order changes only if the status is ok. "
         "ask_pieces: ask how many pieces they want. out_of_stock: say so and offer the alternative once, "
         "if there is one. not_enough_stock: say how many are available and ask if that works. "
-        "below_minimum: say the minimum. check_quantity: this is far more than usual, so repeat the number "
-        "and ask if it is right; if they say yes, send the same request again. "
+        "below_minimum: say the minimum. check_quantity: this is far more than usual, so repeat the number, "
+        "say usual_units, and ask if the number is right: '75? Aap aam taur pe 5 lete hain, 75 hi bhejun?' "
+        "If usual_of is his_other_products, they have never bought it, so say it is their first order of it "
+        "instead of a usual amount. If they say yes, send the same request again. "
         "not_in_order: it wasn't in the order, so there is nothing to remove.",
         sku=_SKU,
         quantity={

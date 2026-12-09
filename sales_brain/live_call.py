@@ -107,7 +107,7 @@ class LiveCall:
         ok: say the product and `units`. Otherwise the order has not changed:
         ask_pieces: ask how many pieces he wants. out_of_stock: offer the alternative once.
         not_enough_stock: say how many are available and ask if that works. check_quantity:
-        repeat the number, and if he says yes, send the same request again.
+        repeat the number and say `usual_units`, and if he says yes, send the same request again.
         """
         asked = {"sku": sku, "quantity": quantity, "unit": unit}
         return self._done("set_item", self._set_item(sku, quantity, unit), **asked)
@@ -313,9 +313,13 @@ class LiveCall:
             return {"status": "not_enough_stock", "available_units": stock} | self._line(sku)
         if units < product.min_order_units:
             return {"status": "below_minimum", "minimum_units": product.min_order_units} | self._line(sku)
-        if self._is_unusual(sku, units) and self._asked_to_check != (sku, units):
+        usual = self._usual(sku)
+        if units > settings.UNUSUAL_TIMES * usual and self._asked_to_check != (sku, units):
             self._asked_to_check = (sku, units)
-            return {"status": "check_quantity", "heard_units": units} | self._line(sku)
+            # For a product he never bought, his usual is what he takes of his other products.
+            usual_of = "this_product" if sku in self._purchases else "his_other_products"
+            return {"status": "check_quantity", "heard_units": units, "usual_units": round(usual),
+                    "usual_of": usual_of} | self._line(sku)
 
         self._asked_to_check = None
         self._order[sku] = units
@@ -332,11 +336,11 @@ class LiveCall:
         else:
             self._store.save_missed(self.call_id, sku, wanted)
 
-    def _is_unusual(self, sku: str, units: int) -> bool:
-        """Far more than he usually takes of it, or of his other products if he has never bought it."""
+    def _usual(self, sku: str) -> float:
+        """How many he usually takes of it, or of his other products if he has never bought it."""
         bought = [self._purchases[sku]] if sku in self._purchases else self._purchases.values()
         usual = median((p.last_quantity + p.previous_quantity) / 2 for p in bought) if bought else 1
-        return units > settings.UNUSUAL_TIMES * max(usual, 1)
+        return max(usual, 1)
 
     def _line(self, sku: str) -> dict:
         """What the order now has for one product, and the order total."""
