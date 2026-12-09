@@ -9,17 +9,18 @@ dealt with follow-up 3, `... store stock D001 P012 40` when a distributor's stoc
 `... store reset` to delete it all and start from the workbook.
 """
 
-import sqlite3
+import functools
 import sys
 from collections import defaultdict
-from collections.abc import Iterable
-from contextlib import contextmanager
+from collections.abc import Collection, Iterable
+from contextlib import suppress
 from dataclasses import replace
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 
 from sales_brain import logs, settings
 from sales_brain.data import Callback, Data, DataError, Memory, Missed, Purchase, Reaction, load
+from sales_brain.database import ERRORS, Database, Row, prepared, wipe
 
 log = logs.build.getChild("store")
 
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS stock (
 );
 CREATE TABLE IF NOT EXISTS calls (
     number INTEGER PRIMARY KEY, call_id TEXT UNIQUE NOT NULL, retailer_id TEXT NOT NULL,
-    day TEXT NOT NULL, answered INTEGER NOT NULL DEFAULT 0
+    day TEXT NOT NULL, answered INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT, ended_at TEXT  -- by the clock, while day is the business day
 );
 CREATE TABLE IF NOT EXISTS suggestions (  -- what we planned to bring up
     call_id TEXT NOT NULL REFERENCES calls (call_id), sku TEXT, kind TEXT NOT NULL, units INTEGER NOT NULL,
@@ -65,7 +67,70 @@ CREATE TABLE IF NOT EXISTS reactions (
     id INTEGER PRIMARY KEY, call_id TEXT NOT NULL REFERENCES calls (call_id), mood TEXT NOT NULL,
     words TEXT NOT NULL, UNIQUE (call_id, words)
 );
+CREATE TABLE IF NOT EXISTS transcript (  -- what was said, line by line
+    id INTEGER PRIMARY KEY, call_id TEXT NOT NULL REFERENCES calls (call_id), speaker TEXT NOT NULL,
+    words TEXT NOT NULL, said_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS calls_by_shop ON calls (retailer_id);
+CREATE INDEX IF NOT EXISTS calls_by_day ON calls (day);
+CREATE INDEX IF NOT EXISTS notes_by_call ON follow_ups (call_id);
+CREATE INDEX IF NOT EXISTS notes_by_kind ON follow_ups (kind, done);
+CREATE INDEX IF NOT EXISTS transcript_by_call ON transcript (call_id);
 """
+
+# The same tables for MySQL. Text that is a key has a length; Hindi needs utf8mb4.
+_ID, _KEY = "VARCHAR(100)", "VARCHAR(32)"
+_MYSQL = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+_CALL = "FOREIGN KEY (call_id) REFERENCES calls (call_id)"
+MYSQL_TABLES = f"""
+CREATE TABLE IF NOT EXISTS stock (
+    distributor_id {_KEY}, sku {_KEY}, units INT NOT NULL CHECK (units >= 0),
+    PRIMARY KEY (distributor_id, sku)
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS calls (
+    number BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} UNIQUE NOT NULL, retailer_id {_KEY} NOT NULL,
+    day VARCHAR(10) NOT NULL, answered TINYINT NOT NULL DEFAULT 0, started_at VARCHAR(32), ended_at VARCHAR(32),
+    INDEX calls_by_shop (retailer_id), INDEX calls_by_day (day)
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS suggestions (
+    call_id {_ID} NOT NULL, sku {_KEY}, kind {_KEY} NOT NULL, units INT NOT NULL, PRIMARY KEY (call_id, sku), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS shelf_counts (
+    call_id {_ID} NOT NULL, sku {_KEY}, units_left INT NOT NULL, PRIMARY KEY (call_id, sku), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS orders (
+    order_id {_ID} PRIMARY KEY, call_id {_ID} UNIQUE NOT NULL, distributor_id {_KEY} NOT NULL,
+    total_inr INT NOT NULL, status {_KEY} NOT NULL, {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS order_items (
+    order_id {_ID}, sku {_KEY}, units INT NOT NULL, price_inr INT NOT NULL, left_before DOUBLE NOT NULL,
+    PRIMARY KEY (order_id, sku), FOREIGN KEY (order_id) REFERENCES orders (order_id)
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS follow_ups (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} NOT NULL, kind {_KEY} NOT NULL, details TEXT NOT NULL,
+    callback_day VARCHAR(10), callback_time VARCHAR(8), done TINYINT NOT NULL DEFAULT 0,
+    INDEX notes_by_kind (kind, done), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS trial_results (
+    call_id {_ID}, sku {_KEY}, result {_KEY} NOT NULL, PRIMARY KEY (call_id, sku), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS missed (
+    call_id {_ID} NOT NULL, sku {_KEY}, wanted INT, PRIMARY KEY (call_id, sku), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS reactions (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} NOT NULL, mood {_KEY} NOT NULL, words TEXT NOT NULL,
+    UNIQUE (call_id, words(255)), {_CALL}
+) {_MYSQL};
+CREATE TABLE IF NOT EXISTS transcript (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} NOT NULL, speaker {_KEY} NOT NULL, words TEXT NOT NULL,
+    said_at VARCHAR(32) NOT NULL, {_CALL}
+) {_MYSQL};
+"""
+# Parents first, for copying and deleting.
+TABLE_ORDER = (
+    "stock", "calls", "suggestions", "shelf_counts", "orders", "order_items", "follow_ups", "trial_results",
+    "missed", "reactions", "transcript",
+)
 
 # A later note of these kinds replaces the earlier one from the same call.
 ONE_PER_CALL = ("callback", "human_request")
@@ -75,87 +140,131 @@ ON_HOLD = {
 }
 
 
+def _again_if_deadlocked(method):
+    """Each saving method is one transaction, so MySQL may stop it to end a deadlock: run it again."""
+    @functools.wraps(method)
+    def again(self, *args, **kwargs):
+        return self._db.again_if_deadlocked(lambda: method(self, *args, **kwargs))
+    return again
+
+
 class Store:
-    def __init__(self, data: Data, path: Path | None = None):
-        """Open the database, creating it from the workbook's stock the first time."""
-        # The call page may use one connection from several threads, but only one at a time.
-        self._db = sqlite3.connect(path or settings.DATABASE, isolation_level=None, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(TABLES)
-        with self._together():
-            self._db.executemany(
-                "INSERT OR IGNORE INTO stock VALUES (?, ?, ?)",
-                [(distributor, sku, units) for (distributor, sku), units in data.stock.items()],
-            )
+    def __init__(self, data: Data, where: Path | str | None = None):
+        """Open the database (a SQLite file or a mysql:// address), adding the workbook's stock
+        the first time. Opening writes nothing unless something is missing, so it never waits."""
+        self._db = Database(where or settings.DATABASE)
+        self._shops: list[str] | None = None  # only these shops, while `update` runs
+        where = str(where or settings.DATABASE)
+        if where not in prepared or not self._db.mysql:  # MySQL: once for each program, not on every call
+            self._db.script(self._db.pick(TABLES, MYSQL_TABLES))
+            for column in ("started_at", "ended_at"):  # added after the first databases were made
+                try:
+                    self._db.execute(f"SELECT {column} FROM calls LIMIT 0")
+                except ERRORS:
+                    with suppress(*ERRORS):  # another call may have just added it
+                        self._db.execute(f"ALTER TABLE calls ADD COLUMN {column} TEXT")
+            prepared.add(where)
+        if self._db.execute("SELECT COUNT(*) FROM stock").fetchone()[0] >= len(data.stock):
+            return  # nothing from the workbook can be missing
+        known = {(row["distributor_id"], row["sku"]) for row in self._db.execute("SELECT distributor_id, sku FROM stock")}
+        new = [(distributor, sku, units) for (distributor, sku), units in data.stock.items() if (distributor, sku) not in known]
+        if new:
+            with self._together():
+                self._db.executemany(
+                    self._db.pick("INSERT OR IGNORE INTO stock VALUES (?, ?, ?)", "INSERT IGNORE INTO stock VALUES (?, ?, ?)"),
+                    new,
+                )
 
     def close(self) -> None:
         self._db.close()
 
-    @contextmanager
     def _together(self):
-        """Save everything inside, or nothing if something fails. Other calls wait their turn."""
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-        except BaseException:
-            self._db.execute("ROLLBACK")
-            raise
-        self._db.execute("COMMIT")
+        return self._db.transaction()
 
     # Saving
 
+    @_again_if_deadlocked
     def start_call(
         self, call_id: str, retailer_id: str, day: date, suggestions: Iterable[tuple[str, str, int]] = ()
     ) -> None:
         """Record a call and what we plan to bring up (see `Plan.to_save`)."""
         with self._together():
             self._db.execute(
-                "INSERT INTO calls (call_id, retailer_id, day) VALUES (?, ?, ?)",
-                (call_id, retailer_id, day.isoformat()),
+                "INSERT INTO calls (call_id, retailer_id, day, started_at) VALUES (?, ?, ?, ?)",
+                (call_id, retailer_id, day.isoformat(), _now()),
             )
             self._db.executemany(
                 "INSERT INTO suggestions VALUES (?, ?, ?, ?)", [(call_id, *s) for s in suggestions]
             )
 
+    @_again_if_deadlocked
     def answered(self, call_id: str) -> None:
         """He picked up and spoke, so any callback he was waiting for is done."""
         with self._together():
             self._db.execute("UPDATE calls SET answered = 1 WHERE call_id = ?", (call_id,))
             self._db.execute(
                 """UPDATE follow_ups SET done = 1 WHERE kind = 'callback' AND call_id IN (
-                       SELECT old.call_id FROM calls old JOIN calls new USING (retailer_id)
-                       WHERE new.call_id = ? AND old.number < new.number)""",
+                       SELECT earlier.call_id FROM calls earlier JOIN calls this USING (retailer_id)
+                       WHERE this.call_id = ? AND earlier.number < this.number)""",
                 (call_id,),
             )
 
+    @_again_if_deadlocked
+    def end_call(self, call_id: str) -> None:
+        """The call is over, so it shows in the history."""
+        self._db.execute("UPDATE calls SET ended_at = ? WHERE call_id = ? AND ended_at IS NULL", (_now(), call_id))
+
+    @_again_if_deadlocked
+    def save_line(self, call_id: str, speaker: str, words: str) -> None:
+        """One line of the conversation. `speaker` is "ai" or "shopkeeper"."""
+        self._db.execute(
+            "INSERT INTO transcript (call_id, speaker, words, said_at) VALUES (?, ?, ?, ?)",
+            (call_id, speaker, words, _now()),
+        )
+
+    @_again_if_deadlocked
     def save_count(self, call_id: str, sku: str, units_left: int) -> None:
-        self._db.execute("INSERT OR REPLACE INTO shelf_counts VALUES (?, ?, ?)", (call_id, sku, units_left))
+        self._db.execute(self._replace("shelf_counts", 3), (call_id, sku, units_left))
 
+    @_again_if_deadlocked
     def save_trial_result(self, call_id: str, sku: str, result: str) -> None:
-        self._db.execute("INSERT OR REPLACE INTO trial_results VALUES (?, ?, ?)", (call_id, sku, result))
+        self._db.execute(self._replace("trial_results", 3), (call_id, sku, result))
 
+    def _replace(self, table: str, columns: int) -> str:
+        values = ", ".join("?" * columns)
+        return self._db.pick(f"INSERT OR REPLACE INTO {table} VALUES ({values})", f"REPLACE INTO {table} VALUES ({values})")
+
+    @_again_if_deadlocked
     def save_missed(self, call_id: str, sku: str, wanted: int | None) -> None:
         self._db.execute(
-            """INSERT INTO missed VALUES (?, ?, ?)
-               ON CONFLICT DO UPDATE SET wanted = COALESCE(excluded.wanted, wanted)""",
+            self._db.pick(
+                "INSERT INTO missed VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET wanted = COALESCE(excluded.wanted, wanted)",
+                """INSERT INTO missed VALUES (?, ?, ?) AS incoming
+                   ON DUPLICATE KEY UPDATE wanted = COALESCE(incoming.wanted, missed.wanted)""",
+            ),
             (call_id, sku, wanted),
         )
 
+    @_again_if_deadlocked
     def forget_suggestion(self, call_id: str, sku: str) -> None:
         """We planned to bring it up but didn't, so it mustn't count as turned down."""
         self._db.execute("DELETE FROM suggestions WHERE call_id = ? AND sku = ?", (call_id, sku))
 
+    @_again_if_deadlocked
     def forget_missed(self, call_id: str, sku: str) -> None:
         self._db.execute("DELETE FROM missed WHERE call_id = ? AND sku = ?", (call_id, sku))
 
+    @_again_if_deadlocked
     def save_reaction(self, call_id: str, mood: str, words: str) -> None:
         self._db.execute(
-            """INSERT INTO reactions (call_id, mood, words) VALUES (?, ?, ?)
-               ON CONFLICT DO UPDATE SET mood = excluded.mood""",
+            self._db.pick(
+                "INSERT INTO reactions (call_id, mood, words) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET mood = excluded.mood",
+                "INSERT INTO reactions (call_id, mood, words) VALUES (?, ?, ?) AS incoming ON DUPLICATE KEY UPDATE mood = incoming.mood",
+            ),
             (call_id, mood, words),
         )
 
+    @_again_if_deadlocked
     def set_stock(self, distributor_id: str, sku: str, units: int) -> bool:
         """The distributor told us what it has now. False if we don't know the distributor or product."""
         changed = self._db.execute(
@@ -163,6 +272,7 @@ class Store:
         )
         return changed.rowcount == 1
 
+    @_again_if_deadlocked
     def save_note(self, note: dict) -> None:
         with self._together():
             if note["kind"] in ONE_PER_CALL:
@@ -178,7 +288,12 @@ class Store:
         """Save a confirmed or changed order and take it out of stock, all together.
 
         Returns the SKUs that no longer have enough stock. If there are any, nothing is saved.
+        Only this distributor's stock of these products is locked while it saves (on MySQL), so
+        other calls go on, and two calls can't both take the last units.
         """
+        return self._db.again_if_deadlocked(lambda: self._save_order(order, left_before))
+
+    def _save_order(self, order: dict, left_before: dict[str, float]) -> list[str]:
         order_id, distributor = order["order_id"], order["distributor_id"]
         new = {item["sku"]: item for item in order["items"]}
         with self._together():
@@ -186,8 +301,16 @@ class Store:
                 row["sku"]: row["units"]
                 for row in self._db.execute("SELECT sku, units FROM order_items WHERE order_id = ?", (order_id,))
             }
-            more = {sku: (new[sku]["units"] if sku in new else 0) - old.get(sku, 0) for sku in new | old}
-            short = [sku for sku, units in more.items() if units > self.stock(distributor, sku)]
+            more = {sku: (new[sku]["units"] if sku in new else 0) - old.get(sku, 0) for sku in sorted(new | old)}
+            # In SKU order, so that two orders lock rows in the same order and don't wait for each other.
+            held = {
+                row["sku"]: row["units"] for row in self._db.execute(
+                    f"SELECT sku, units FROM stock WHERE distributor_id = ? AND sku IN ({', '.join('?' * len(more))}) "
+                    f"ORDER BY sku{self._db.pick('', ' FOR UPDATE')}",
+                    (distributor, *more),
+                )
+            } if more else {}
+            short = [sku for sku, units in more.items() if units > held.get(sku, 0)]
             if short:
                 return short
             self._db.executemany(
@@ -196,8 +319,12 @@ class Store:
             )
             self._db.execute("DELETE FROM order_items WHERE order_id = ?", (order_id,))
             self._db.execute(
-                """INSERT INTO orders VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT (order_id) DO UPDATE SET total_inr = excluded.total_inr, status = excluded.status""",
+                self._db.pick(
+                    """INSERT INTO orders VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT (order_id) DO UPDATE SET total_inr = excluded.total_inr, status = excluded.status""",
+                    """INSERT INTO orders VALUES (?, ?, ?, ?, ?) AS incoming
+                       ON DUPLICATE KEY UPDATE total_inr = incoming.total_inr, status = incoming.status""",
+                ),
                 (order_id, order["call_id"], distributor, order["total_inr"], order["confirmation_status"]),
             )
             self._db.executemany(
@@ -206,6 +333,7 @@ class Store:
             )
         return []
 
+    @_again_if_deadlocked
     def mark_done(self, follow_up_id: int) -> bool:
         """The team has dealt with it. False if there is no such open follow-up."""
         changed = self._db.execute("UPDATE follow_ups SET done = 1 WHERE id = ? AND done = 0", (follow_up_id,))
@@ -219,32 +347,51 @@ class Store:
         ).fetchone()
         return row["units"]
 
-    def update(self, data: Data, today: date = settings.TODAY) -> Data:
-        """The workbook's data with everything that has happened since."""
+    def update(self, data: Data, today: date = settings.TODAY, shops: Collection[str] | None = None) -> Data:
+        """The workbook's data with everything that has happened since.
+
+        With `shops`, only their history is read: a call needs its own shop and the other shops of
+        its distributor (for fair shares), not all 5 lakh. Other shops keep what `data` has."""
+        self._shops = None if shops is None else list(dict.fromkeys(shops))
         stock = {(r["distributor_id"], r["sku"]): r["units"] for r in self._db.execute("SELECT * FROM stock")}
         purchases, trials = self._purchases(data, today)
-        blocked = {r["retailer_id"] for r in self._notes("do_not_call")}
+        blocked = {
+            r["retailer_id"] for r in self._notes("do_not_call")
+            if r["retailer_id"] in data.retailers and not data.retailers[r["retailer_id"]].do_not_call
+        }
+        memory = self._memory(trials, today)
+        if shops is not None:
+            memory = {shop: known for shop, known in data.memory.items() if shop not in self._shops} | memory
         return replace(
             data,
             stock=data.stock | stock,
             purchases=data.purchases | purchases,
-            retailers={
-                shop.id: replace(shop, do_not_call=True) if shop.id in blocked else shop
-                for shop in data.retailers.values()
-            },
-            memory=self._memory(trials, today),
+            # The same dictionary if nothing changed, so that what is worked out from it can be kept.
+            retailers=data.retailers | {shop: replace(data.retailers[shop], do_not_call=True) for shop in blocked}
+            if blocked else data.retailers,
+            memory=memory,
         )
+
+    def _among(self, column: str) -> tuple[str, list[str]]:
+        """A condition for only the shops `update` was asked about, and its values."""
+        if self._shops is None:
+            return "", []
+        if not self._shops:
+            return " AND 0 = 1", []
+        return f" AND {column} IN ({', '.join('?' * len(self._shops))})", self._shops
 
     def _purchases(self, data: Data, today: date) -> tuple[dict[str, list[Purchase]], dict[str, str]]:
         """Each shop's updated history, and the product it is trying, if any."""
         # Within one call he tells us what is left before he orders, so counts come first.
+        among, shops = self._among("c.retailer_id")
         events = self._db.execute(
-            """SELECT c.number, c.retailer_id, c.day, 0 AS is_order, s.sku, s.units_left AS units, 0 AS left_before
-                 FROM shelf_counts s JOIN calls c USING (call_id)
+            f"""SELECT c.number, c.retailer_id, c.day, 0 AS is_order, s.sku, s.units_left AS units, 0 AS left_before
+                 FROM shelf_counts s JOIN calls c USING (call_id) WHERE 1 = 1{among}
                UNION ALL
                SELECT c.number, c.retailer_id, c.day, 1, i.sku, i.units, i.left_before
-                 FROM order_items i JOIN orders o USING (order_id) JOIN calls c USING (call_id)
-               ORDER BY 1, 4, 5"""
+                 FROM order_items i JOIN orders o USING (order_id) JOIN calls c USING (call_id) WHERE 1 = 1{among}
+               ORDER BY 1, 4, 5""",
+            [*shops, *shops],
         ).fetchall()
         history: dict[str, dict[str, Purchase]] = {}
         first_orders: dict[tuple[str, str], list[tuple[date, int]]] = defaultdict(list)
@@ -275,7 +422,9 @@ class Store:
         settled = {
             (r["retailer_id"], r["sku"])
             for r in self._db.execute(
-                "SELECT retailer_id, sku FROM trial_results JOIN calls USING (call_id) WHERE result != 'too_early'"
+                f"SELECT retailer_id, sku FROM trial_results JOIN calls USING (call_id) WHERE result != 'too_early'"
+                f"{self._among('retailer_id')[0]}",
+                self._among("retailer_id")[1],
             )
         }
         trials = {
@@ -285,21 +434,41 @@ class Store:
         return {shop: list(mine.values()) for shop, mine in history.items()}, trials
 
     def _memory(self, trials: dict[str, str], today: date) -> dict[str, Memory]:
+        among, shops = self._among("c.retailer_id")
         calls = defaultdict(list)  # answered calls by shop, oldest first
         for row in self._db.execute(
-            """SELECT c.*, o.status, EXISTS (
+            f"""SELECT c.*, o.status, EXISTS (
                    SELECT 1 FROM follow_ups f WHERE f.call_id = c.call_id AND f.kind = 'not_interested') AS said_no
-               FROM calls c LEFT JOIN orders o USING (call_id) WHERE answered = 1 ORDER BY number"""
+               FROM calls c LEFT JOIN orders o USING (call_id) WHERE answered = 1{among} ORDER BY number""",
+            shops,
         ):
             calls[row["retailer_id"]].append(row)
-        callbacks = {r["retailer_id"]: r for r in self._notes("callback")}
+        # What each call planned, ordered and couldn't get: three queries, not three for every call.
+        self._planned, self._ordered, self._wanted = defaultdict(list), defaultdict(dict), defaultdict(list)
+        for row in self._db.execute(
+            f"SELECT s.call_id, s.sku, s.kind FROM suggestions s JOIN calls c USING (call_id) WHERE answered = 1{among}"
+            " ORDER BY s.call_id, s.sku", shops,
+        ):
+            self._planned[row["call_id"]].append((row["sku"], row["kind"]))
+        for row in self._db.execute(
+            f"""SELECT o.call_id, i.sku, i.units FROM order_items i JOIN orders o USING (order_id) JOIN calls c USING (call_id)
+                WHERE answered = 1{among} ORDER BY o.call_id, i.sku""", shops,
+        ):
+            self._ordered[row["call_id"]][row["sku"]] = row["units"]
+        for row in self._db.execute(
+            f"SELECT m.* FROM missed m JOIN calls c USING (call_id) WHERE answered = 1{among} ORDER BY m.call_id, m.sku", shops,
+        ):
+            self._wanted[row["call_id"]].append(row)
+        callbacks = {r["retailer_id"]: r for r in self._notes("callback")}  # the latest one
         complaints = defaultdict(list)
         for row in self._notes("complaint"):
             complaints[row["retailer_id"]].append((date.fromisoformat(row["day"]), row["details"]))
         on_hold = {r["retailer_id"]: reason for kind, reason in ON_HOLD.items() for r in self._notes(kind)}
 
         reactions, annoyed = defaultdict(list), set()
-        for row in self._db.execute("SELECT * FROM reactions JOIN calls USING (call_id) ORDER BY id"):
+        for row in self._db.execute(
+            f"SELECT * FROM reactions JOIN calls USING (call_id) WHERE 1 = 1{self._among('retailer_id')[0]} ORDER BY id", shops,
+        ):
             day = date.fromisoformat(row["day"])
             if row["mood"] == "too_many_calls":
                 annoyed.add(row["call_id"])
@@ -331,72 +500,119 @@ class Store:
             )
         return memory
 
-    def _notes(self, kind: str) -> list[sqlite3.Row]:
+    def _notes(self, kind: str) -> list[Row]:
         """Open follow-ups of one kind, oldest first. A request not to be called never closes."""
+        among, shops = self._among("c.retailer_id")
         return self._db.execute(
-            """SELECT f.*, c.retailer_id, c.day FROM follow_ups f JOIN calls c USING (call_id)
-               WHERE kind = ? AND (done = 0 OR kind = 'do_not_call') ORDER BY f.id""",
-            (kind,),
+            f"""SELECT f.*, c.retailer_id, c.day FROM follow_ups f JOIN calls c USING (call_id)
+               WHERE kind = ? AND (done = 0 OR kind = 'do_not_call'){among} ORDER BY f.id""",
+            (kind, *shops),
         ).fetchall()
 
-    def _refused(self, calls: list[sqlite3.Row]) -> frozenset[str]:
+    def _refused(self, calls: list[Row]) -> frozenset[str]:
         """New products he didn't take. We offer one on every order call, so if he ordered
         without it, he didn't want it."""
         refused = set()
         for call in calls:
             if call["status"] == "confirmed":
-                refused |= {
-                    row["sku"] for row in self._db.execute(
-                        """SELECT sku FROM suggestions WHERE call_id = :call AND kind = 'new' AND sku NOT IN (
-                               SELECT sku FROM order_items JOIN orders USING (order_id) WHERE call_id = :call)""",
-                        {"call": call["call_id"]},
-                    )
-                }
+                ordered = self._ordered[call["call_id"]]
+                refused |= {sku for sku, kind in self._planned[call["call_id"]] if kind == "new" and sku not in ordered}
         return frozenset(refused)
 
-    def _not_taken(self, calls: list[sqlite3.Row]) -> dict[str, date]:
+    def _not_taken(self, calls: list[Row]) -> dict[str, date]:
         """Products we planned to bring up on an order call that he left out, until he orders them."""
         not_taken = {}
         for call in calls:
             if call["status"] != "confirmed":
                 continue
-            ordered = {
-                row["sku"] for row in self._db.execute(
-                    "SELECT sku FROM order_items JOIN orders USING (order_id) WHERE call_id = ?", (call["call_id"],)
-                )
-            }
-            for row in self._db.execute("SELECT sku FROM suggestions WHERE call_id = ?", (call["call_id"],)):
-                not_taken[row["sku"]] = date.fromisoformat(call["day"])
+            ordered = set(self._ordered[call["call_id"]])
+            for sku, _ in self._planned[call["call_id"]]:
+                not_taken[sku] = date.fromisoformat(call["day"])
             for sku in ordered:
                 not_taken.pop(sku, None)
         return not_taken
 
-    def _missed(self, calls: list[sqlite3.Row], today: date) -> dict[str, Missed]:
+    def _missed(self, calls: list[Row], today: date) -> dict[str, Missed]:
         """What he couldn't get, until he orders it or turns it down when it is back."""
         missed = {}
         for call in calls:
             day = date.fromisoformat(call["day"])
-            ordered = {
-                row["sku"]: row["units"] for row in self._db.execute(
-                    "SELECT sku, units FROM order_items JOIN orders USING (order_id) WHERE call_id = ?", (call["call_id"],)
-                )
-            }
+            ordered = self._ordered[call["call_id"]]
             settled = set(ordered)
             if call["status"] == "confirmed" or call["said_no"]:
-                settled |= {
-                    row["sku"] for row in self._db.execute(
-                        "SELECT sku FROM suggestions WHERE call_id = ? AND kind = 'back'", (call["call_id"],)
-                    )
-                }
+                settled |= {sku for sku, kind in self._planned[call["call_id"]] if kind == "back"}
             for sku in settled:
                 missed.pop(sku, None)
-            for row in self._db.execute("SELECT * FROM missed WHERE call_id = ?", (call["call_id"],)):
+            for row in self._wanted[call["call_id"]]:
                 got = ordered.get(row["sku"], 0)
                 if row["wanted"] is None or got < row["wanted"]:
                     missed[row["sku"]] = Missed(day, row["wanted"], got)
         return {sku: m for sku, m in missed.items() if (today - m.day).days <= settings.REMEMBER_DAYS}
 
-    def calls_on(self, day: date) -> list[sqlite3.Row]:
+    def copy_from(self, path: Path) -> str:
+        """Move everything from a SQLite file into this database, which must have no calls yet."""
+        if not path.exists():
+            raise OSError(f"There is no {path}")
+        old, copied = Database(path), []
+        try:
+            with self._together():
+                for table in TABLE_ORDER:
+                    rows = old.execute(f"SELECT * FROM {table}").fetchall()
+                    if not rows:
+                        continue
+                    columns = ", ".join(rows[0].keys())
+                    values = ", ".join("?" * len(rows[0]))
+                    into = self._db.pick("INSERT OR REPLACE INTO", "REPLACE INTO") if table == "stock" else "INSERT INTO"
+                    self._db.executemany(f"{into} {table} ({columns}) VALUES ({values})", rows)
+                    copied.append(f"{len(rows)} {table}")
+        finally:
+            old.close()
+        return f"Copied {', '.join(copied) or 'nothing'} from {path}"
+
+    def history(self, shop: str | None = None, limit: int = 100) -> list[dict]:
+        """Calls that are over, newest first, each with its bill, notes, moods and conversation."""
+        calls = self._db.execute(
+            f"""SELECT c.call_id, c.retailer_id, c.day, c.answered, c.started_at, c.ended_at,
+                       o.order_id, o.status, o.total_inr
+                FROM calls c LEFT JOIN orders o USING (call_id)
+                WHERE c.ended_at IS NOT NULL{" AND c.retailer_id = ?" if shop else ""}
+                ORDER BY c.number DESC LIMIT ?""",
+            (*([shop] if shop else []), limit),
+        ).fetchall()
+        result = {
+            call["call_id"]: {
+                **{key: call[key] for key in ("call_id", "retailer_id", "day", "started_at", "ended_at")},
+                "answered": bool(call["answered"]),
+                "order": call["order_id"] and {
+                    "order_id": call["order_id"], "status": call["status"], "total_inr": call["total_inr"], "items": [],
+                },
+                "notes": [], "moods": [], "lines": [],
+            }
+            for call in calls
+        }
+        if not result:
+            return []
+        ids = list(result)
+        among = f"IN ({', '.join('?' * len(ids))})"
+        for row in self._db.execute(
+            f"""SELECT o.call_id, i.sku, i.units, i.price_inr FROM order_items i JOIN orders o USING (order_id)
+                WHERE o.call_id {among} ORDER BY i.sku""", ids,
+        ):
+            result[row["call_id"]]["order"]["items"].append(
+                {"sku": row["sku"], "units": row["units"], "price_inr": row["price_inr"]}
+            )
+        for row in self._db.execute(f"SELECT * FROM follow_ups WHERE call_id {among} ORDER BY id", ids):
+            result[row["call_id"]]["notes"].append({
+                "kind": row["kind"], "details": row["details"], "callback_day": row["callback_day"],
+                "callback_time": row["callback_time"], "done": bool(row["done"]),
+            })
+        for row in self._db.execute(f"SELECT * FROM reactions WHERE call_id {among} ORDER BY id", ids):
+            result[row["call_id"]]["moods"].append({"mood": row["mood"], "words": row["words"]})
+        for row in self._db.execute(f"SELECT * FROM transcript WHERE call_id {among} ORDER BY id", ids):
+            result[row["call_id"]]["lines"].append({"speaker": row["speaker"], "words": row["words"], "at": row["said_at"]})
+        return list(result.values())
+
+    def calls_on(self, day: date) -> list[Row]:
         """Each call made that day, with its order and the kinds of notes taken, oldest first."""
         return self._db.execute(
             """SELECT c.*, o.status, o.total_inr, (
@@ -405,26 +621,31 @@ class Store:
             (day.isoformat(),),
         ).fetchall()
 
-    def orders(self) -> list[sqlite3.Row]:
+    def orders(self) -> list[Row]:
         return self._db.execute(
-            """SELECT o.*, c.retailer_id, c.day, group_concat(i.sku || ' x ' || i.units, ', ') AS items
+            f"""SELECT o.*, c.retailer_id, c.day, {self._db.pick("group_concat(i.sku || ' x ' || i.units, ', ')",
+                                                                "GROUP_CONCAT(CONCAT(i.sku, ' x ', i.units) SEPARATOR ', ')")} AS items
                FROM orders o JOIN calls c USING (call_id) LEFT JOIN order_items i USING (order_id)
-               GROUP BY order_id ORDER BY c.number"""
+               GROUP BY o.order_id ORDER BY MIN(c.number)"""
         ).fetchall()
 
-    def follow_ups(self) -> list[sqlite3.Row]:
+    def follow_ups(self) -> list[Row]:
         return self._db.execute(
             """SELECT f.*, c.retailer_id, c.day FROM follow_ups f JOIN calls c USING (call_id)
                WHERE done = 0 AND kind != 'not_interested' ORDER BY f.id"""
         ).fetchall()
 
 
-def _without_order(calls: list[sqlite3.Row]) -> int:
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _without_order(calls: list[Row]) -> int:
     """How many of the latest calls in a row ended without an order."""
     return next((n for n, call in enumerate(reversed(calls)) if call["status"] == "confirmed"), len(calls))
 
 
-def _steps(calls: list[sqlite3.Row], annoyed: set[str]) -> int:
+def _steps(calls: list[Row], annoyed: set[str]) -> int:
     """How far we have moved towards fewer calls for this shop."""
     steps = orders = 0
     for call in calls:
@@ -458,12 +679,15 @@ def main(arguments: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if arguments is None else arguments
     logs.start()
     if arguments == ["reset"]:
-        settings.DATABASE.unlink(missing_ok=True)
+        wipe(settings.DATABASE, TABLE_ORDER)
         print("Deleted all saved calls and orders. The next command starts from the workbook.")
         return 0
     try:
         data, store = open_store()
-    except (DataError, OSError, sqlite3.Error) as problem:
+        if len(arguments) == 2 and arguments[0] == "copy":
+            print(store.copy_from(Path(arguments[1])))
+            return 0
+    except (DataError, OSError, *ERRORS) as problem:
         log.error("%s", problem)
         print(problem, file=sys.stderr)
         return 1
@@ -481,7 +705,7 @@ def main(arguments: list[str] | None = None) -> int:
         print(f"We don't know {sku} at {distributor}", file=sys.stderr)
         return 1
     if arguments:
-        print("Use: store, store done 3, store stock D001 P012 40, or store reset", file=sys.stderr)
+        print("Use: store, store done 3, store stock D001 P012 40, store copy marico.db, or store reset", file=sys.stderr)
         return 2
 
     orders, follow_ups = store.orders(), store.follow_ups()

@@ -5,11 +5,11 @@ distributor has in stock.
 """
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date
 
 from sales_brain import settings
-from sales_brain.data import Data, Memory
+from sales_brain.data import Data, Memory, Retailer
 from sales_brain.shelf import shelf
 
 
@@ -27,8 +27,8 @@ def fair_shares(
     """The most to suggest to this shop, for every product its distributor has in stock."""
     distributor_id = data.retailers[retailer_id].distributor_id
     others: Counter[str] = Counter()  # what the distributor's other shops need, by SKU
-    for shop in data.retailers.values():
-        if shop.distributor_id == distributor_id and shop.id != retailer_id and not shop.do_not_call:
+    for shop in distributors_shops(data, distributor_id):
+        if shop.id != retailer_id and not shop.do_not_call:
             for item in shelf(data, shop.id, today=today):
                 others[item.sku] += _need(item.daily_sales, item.units_left)
     memory = data.memory_of(retailer_id)
@@ -52,6 +52,21 @@ def fair_shares(
         share = max(math.floor(round(spare, 6)), at_least, product.min_order_units)
         shares[sku] = min(share, stock)
     return shares
+
+
+_grouped: tuple[dict, dict[str, list[Retailer]]] | None = None
+
+
+def distributors_shops(data: Data, distributor_id: str) -> list[Retailer]:
+    """The shops a distributor serves. Worked out once for each list of shops, not on every call:
+    with 5 lakh shops, going through all of them took most of a call's start."""
+    global _grouped
+    if _grouped is None or _grouped[0] is not data.retailers:
+        groups = defaultdict(list)
+        for shop in data.retailers.values():
+            groups[shop.distributor_id].append(shop)
+        _grouped = (data.retailers, groups)
+    return _grouped[1].get(distributor_id, [])
 
 
 def _need(daily_sales: float, units_left: float) -> float:

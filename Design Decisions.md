@@ -52,7 +52,7 @@
 
 ## 7. A database for each customer's history
 
-**Decision:** store what he bought, what we recommended and what he said in a database: SQLite for the prototype, PostgreSQL for the real product. Excel is only the starting data.
+**Decision:** store what he bought, what we recommended and what he said in a database: SQLite for the prototype, MySQL for the real product (see 13). Excel is only the starting data.
 
 **Why:** without it, the agent forgets everything after each call, and two shops could be sold the same stock.
 
@@ -91,3 +91,34 @@
 **Decision:** every AI plugs into one interface. Gemini, Sarvam and DeepSeek can be swapped with a setting, and most other services need only one line.
 
 **Why:** free Gemini was often slow and sometimes overloaded, while Sarvam's own AI answered about 30 times faster in our test. Not being tied to one provider lets us choose on speed, cost and Indian-language quality, and keep a backup ready. Our order checks sit outside the AI, so they protect the order whichever AI is used.
+
+## 13. MySQL when many calls run at once
+
+**Decision:** the same code runs on SQLite or MySQL, chosen by one setting. SQLite stays the default for the demo and the tests; MySQL is for real use. A call locks only the rows it changes: its own shop's records, and its distributor's stock of the products ordered while it saves.
+
+**Why:** SQLite locks the whole file for each write, so with 100 calls at once most saves failed, even with 1,000 shops. On MySQL, calls to different shops never wait for each other, and two calls still can't sell the same last units.
+
+**Other options:** PostgreSQL would do the same job; we chose MySQL as asked. Keeping SQLite with longer waits works for a pilot, but calls then queue for one lock (17 s at 100 calls).
+
+## 14. A call reads only its distributor's shops
+
+**Decision:** when a call starts, it reads the saved history of its own distributor's shops (about 500), not of every shop.
+
+**Why:** reading every shop took 3 s at 10,000 shops, 3 minutes at 1 lakh, and ran out of memory at 10 lakh. A call needs only its own shop and the shops that share its distributor's stock.
+
+**Other options:** keeping every shop in memory and updating it as calls end is faster still, but breaks with several servers. A cache such as Redis adds a service to run.
+
+## 15. Split the work by distributor for 5 lakh shops
+
+**Decision:** the nightly call list and the call servers work one distributor at a time, so each piece is the size of the pilot. Next, shop and product data move from the workbook into the database.
+
+**Why:** a workbook holds at most 10 lakh rows, and 5 lakh shops have about 50 lakh purchase rows. One process holding every shop needed 3 GB at 5 lakh and ran out of memory at 10 lakh; one distributor needs a few MB, and distributors can run side by side.
+
+**Other options:** a bigger server delays the limit but doesn't remove it. Splitting by city or language also works, but stock belongs to a distributor, so that is the natural line.
+
+## 16. A call shows in the history only once it is over
+
+**Decision:** the History tab lists finished calls with their bill, notes and conversation, newest first.
+
+**Why:** a call in progress can still change its order, so a bill shown during the call could be wrong.
+

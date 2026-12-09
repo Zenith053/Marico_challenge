@@ -7,8 +7,6 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_FILE = PROJECT_DIR / "Fw__IIIT_Hyderabad___Case_Study" / "Marico_Synthetic_Data.xlsx"
 
-# Everything that happened after the workbook was made: calls, orders, stock and notes.
-DATABASE = PROJECT_DIR / "marico.db"
 
 # The workbook is from this date, so all calculations treat it as today. To see how things look
 # on a later day, run a command with MARICO_TODAY=2026-11-25 in front of it.
@@ -110,3 +108,8 @@ def secret(name: str) -> str:
             if key.strip() == name:
                 value = text.strip().strip("\"'")
     return value
+
+
+# Everything that happened after the workbook was made: calls, orders, stock and notes. A SQLite
+# file, unless MARICO_DATABASE in .env gives a MySQL one (mysql://user:password@host:port/name).
+DATABASE: Path | str = secret("MARICO_DATABASE") or PROJECT_DIR / "marico.db"

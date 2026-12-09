@@ -72,9 +72,29 @@
   #notes { padding: 0 14px 12px; }
   #notes h2 { padding: 12px 0 4px; }
   #notes p { margin: 4px 0; }
+  [hidden] { display: none !important; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button[aria-pressed="true"] { background: var(--tint); border-color: var(--main); color: var(--main); font-weight: 600; }
+  #historyView { grid-template-columns: 380px minmax(0, 1fr); }
+  .search { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .search input { width: 100%; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--page); }
+  #pastCalls { list-style: none; margin: 0; padding: 0; }
+  #pastCalls li { display: flex; gap: 10px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #pastCalls li > div { flex: 1; min-width: 0; }
+  #pastCalls li[aria-selected="true"] { background: var(--tint); }
+  #pastCalls li:hover { background: var(--page); }
+  .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
+  .columns > div { overflow-y: auto; min-height: 0; }
+  .columns > div + div { border-left: 1px solid var(--line); }
+  .part { padding: 12px 14px 4px; }
+  .part p { margin: 4px 0; }
+  .talk { padding: 14px; display: flex; flex-direction: column; gap: 9px; }
+  .talk p { margin: 0; max-width: 85%; padding: 8px 12px; border-radius: 12px; overflow-wrap: anywhere; }
+  .talk .ai { background: var(--tint); align-self: flex-start; border-bottom-left-radius: 3px; }
+  .talk .you { background: var(--page); border: 1px solid var(--line); align-self: flex-end; border-bottom-right-radius: 3px; }
   @media (max-width: 1000px) {
     body { height: auto; }
-    main { grid-template-columns: minmax(0, 1fr); }
+    main, #historyView, .columns { grid-template-columns: minmax(0, 1fr); }
     section { max-height: 75vh; }
     #calls { order: 1; max-height: 45vh; }
   }
@@ -83,12 +103,16 @@
 <body>
 <header>
   <h1>Marico calls</h1>
+  <nav class="tabs" aria-label="Views">
+    <button id="tabCalls" aria-pressed="true">Today's calls</button>
+    <button id="tabHistory" aria-pressed="false">History</button>
+  </nav>
   <span class="soft" id="day"></span>
   <span class="badge" id="ai"></span>
   <label id="voiceLabel"><input type="checkbox" id="voice" disabled> Talk instead of typing
     <span class="soft" id="voiceNote">Chrome may send speech to Google</span></label>
 </header>
-<main>
+<main id="callsView">
   <section id="calls" aria-label="Shops to call">
     <div class="top"><h2>Today's calls</h2><span class="soft" id="count"></span></div>
     <div class="scroll"><ul id="shops"></ul></div>
@@ -122,6 +146,36 @@
       <div id="notes"></div>
     </div>
     <div class="total"><span>Total</span><span id="total">₹0</span></div>
+  </section>
+</main>
+<main id="historyView" hidden>
+  <section aria-label="Calls that are over">
+    <div class="top"><h2>Calls that are over</h2><span class="soft" id="pastCount"></span></div>
+    <div class="search"><input id="pastFilter" type="search" placeholder="Shop, city, day or result" aria-label="Find a call"></div>
+    <div class="scroll"><ul id="pastCalls" role="listbox" aria-label="Past calls"></ul>
+      <div class="empty" id="noPast" hidden>No calls are over yet. A call shows here once it ends.</div></div>
+  </section>
+  <section aria-label="Call details">
+    <div class="top">
+      <div><h2 id="pastWho">Choose a call</h2><span class="soft" id="pastWhen"></span></div>
+      <span class="badge" id="pastResult" hidden></span>
+    </div>
+    <div class="columns">
+      <div>
+        <div class="part"><h2>Bill</h2><span class="soft" id="pastOrderId"></span></div>
+        <table id="pastTable" hidden>
+          <thead><tr><th>Product</th><th class="number">Pieces</th><th class="number">Price</th><th class="number">Value</th></tr></thead>
+          <tbody id="pastItems"></tbody>
+          <tfoot><tr><th colspan="3">Total</th><th class="number" id="pastTotal"></th></tr></tfoot>
+        </table>
+        <div class="empty" id="pastNoBill">No order on this call</div>
+        <div class="part" id="pastNotes"></div>
+      </div>
+      <div>
+        <div class="part"><h2>What was said</h2></div>
+        <div class="talk" id="pastTalk"></div>
+      </div>
+    </div>
   </section>
 </main>
 <script>
@@ -1154,6 +1208,89 @@ $("words").oninput = () => {  // he is typing this one instead
 $("hangUp").onclick = () => hangUp("hung_up");
 $("voice").onchange = () => localStorage.setItem("voice", $("voice").checked);
 $("callOther").onclick = () => call($("other").value);
+// History: calls that are over, with their bills and what was said.
+let pastCalls = [], chosenCall = null;
+const NOTE_NAMES = { callback: "Call back", complaint: "Complaint", human_request: "Wants a person",
+  not_interested: "Not interested", do_not_call: "Don't call again", wrong_number: "Wrong number" };
+function element(tag, text = "", className = "") {
+  const made = document.createElement(tag);
+  made.textContent = text;
+  if (className) made.className = className;
+  return made;
+}
+const clock = stamp => stamp ? stamp.slice(11, 16) : "";
+function showTab(history) {
+  $("tabCalls").setAttribute("aria-pressed", !history);
+  $("tabHistory").setAttribute("aria-pressed", history);
+  $("callsView").hidden = history;
+  $("historyView").hidden = !history;
+  if (history) loadHistory();
+}
+async function loadHistory() {
+  try {
+    const answer = await fetch("/api/history");
+    pastCalls = (await answer.json()).calls;
+  } catch {
+    pastCalls = [];
+  }
+  showPastCalls();
+  const still = pastCalls.find(past => past.call_id === chosenCall);
+  if (still) showPastCall(still);
+}
+function showPastCalls() {
+  const wanted = $("pastFilter").value.trim().toLowerCase();
+  const shown = pastCalls.filter(past => !wanted || [past.shop.name, past.shop.id, past.shop.city, past.day,
+    past.result.note].join(" ").toLowerCase().includes(wanted));
+  $("pastCalls").replaceChildren(...shown.map(past => {
+    const row = element("li");
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", past.call_id === chosenCall);
+    row.tabIndex = 0;
+    const words = element("div");
+    words.append(element("div", `${past.shop.name}, ${past.shop.city}`, "name"),
+      element("div", `${past.day} ${clock(past.started_at)} · ${past.shop.id}`, "soft"));
+    row.append(words, element("span", past.result.note, past.result.state === "ordered" ? "badge good" : "badge"));
+    row.onclick = () => showPastCall(past);
+    row.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showPastCall(past); } };
+    return row;
+  }));
+  $("pastCount").textContent = `${shown.length} of ${pastCalls.length}`;
+  $("noPast").hidden = pastCalls.length > 0;
+}
+function showPastCall(past) {
+  chosenCall = past.call_id;
+  for (const row of $("pastCalls").children) row.setAttribute("aria-selected", false);
+  showPastCalls();
+  $("pastWho").textContent = `${past.shop.name}, ${past.shop.city}`;
+  $("pastWhen").textContent = `${past.day}, ${clock(past.started_at)} to ${clock(past.ended_at)} · ${past.call_id}`;
+  $("pastResult").hidden = false;
+  $("pastResult").textContent = past.result.note;
+  $("pastResult").className = past.result.state === "ordered" ? "badge good" : "badge";
+  const bill = past.order;
+  $("pastTable").hidden = !bill || !bill.items.length;
+  $("pastNoBill").hidden = !$("pastTable").hidden;
+  $("pastOrderId").textContent = bill ? `${bill.order_id} · ${STATUS[bill.status]?.[0] || bill.status}` : "";
+  $("pastItems").replaceChildren(...(bill ? bill.items : []).map(item => {
+    const row = element("tr");
+    row.append(element("td", item.name), element("td", item.units, "number"),
+      element("td", rupees(item.price_inr), "number"), element("td", rupees(item.value_inr), "number"));
+    return row;
+  }));
+  $("pastTotal").textContent = bill ? rupees(bill.total_inr) : "";
+  const notes = [];
+  for (const note of past.notes) {
+    const when = note.callback_day ? ` (call on ${note.callback_day} ${note.callback_time || "at any time"})` : "";
+    notes.push(element("p", `${NOTE_NAMES[note.kind] || note.kind}: ${note.details}${when}${note.done ? " · done" : ""}`));
+  }
+  for (const mood of past.moods) notes.push(element("p", `Mood: ${mood.mood}, "${mood.words}"`, "soft"));
+  $("pastNotes").replaceChildren(...(notes.length ? [element("h2", "Notes for the team"), ...notes] : []));
+  $("pastTalk").replaceChildren(...(past.lines.length ? past.lines.map(line =>
+    element("p", line.words, line.speaker === "ai" ? "ai" : "you")) : [element("div", "Nothing was saved for this call", "soft")]));
+}
+$("tabCalls").onclick = () => showTab(false);
+$("tabHistory").onclick = () => showTab(true);
+$("pastFilter").oninput = showPastCalls;
+
 showOrder({ status: "empty", items: [], total_inr: 0 });
 showShops();
 setInterval(showShops, 4000);

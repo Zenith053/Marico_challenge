@@ -316,3 +316,31 @@ def test_the_page_has_its_own_lines_in_every_language():
         for kind in ("wait", "stock", "added", "item", "and", "longer", "calm", "confirm", "hello", "leave", "bye"):
             assert f"{kind}: " in block, (language, kind)
         assert block.count("{items}") == 2 and "{product}" in block and "{units}" in block, language
+
+
+def test_a_call_shows_in_the_history_once_it_is_over(page):
+    assert page.get("/api/history").json() == {"calls": []}
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        phone.say("Parachute 500 ml 10 aur Saffola Honey 4")
+        phone.say("bas")
+        assert page.get("/api/history").json() == {"calls": []}  # not while he is on the call
+        phone.say("haan")
+        phone.hang_up()
+    with dial(page, "R004") as socket:
+        phone = Phone(socket)
+        phone.hear()
+        phone.hang_up()  # no answer
+    first, second = page.get("/api/history").json()["calls"]
+    assert (first["shop"]["id"], first["answered"], first["result"]["note"], first["order"]) == ("R004", False, "No answer", None)
+    assert second["shop"]["name"] == "Friends Provisions" and second["result"]["note"] == "Ordered ₹2,480"
+    assert second["order"]["status"] == "confirmed" and second["order"]["total_inr"] == 2480
+    assert [(i["name"], i["units"], i["value_inr"]) for i in second["order"]["items"]] == [
+        ("Parachute Coconut Oil 500 ml", 10, 1760), ("Saffola Honey 500 g", 4, 720)]
+    lines = second["lines"]
+    assert lines[0]["speaker"] == "ai" and "Friends Provisions" in lines[0]["words"]
+    assert {"speaker": "shopkeeper", "words": "bas"} in [{k: line[k] for k in ("speaker", "words")} for line in lines]
+    assert second["started_at"] <= second["ended_at"]
+    assert [c["shop"]["id"] for c in page.get("/api/history?shop=R003").json()["calls"]] == ["R003"]
+    assert 'id="tabHistory"' in page.get("/").text

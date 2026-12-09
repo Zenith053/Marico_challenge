@@ -12,6 +12,7 @@ from agent.tools import DECLARATIONS, Toolbox
 from sales_brain import logs, settings
 from sales_brain.data import Data
 from sales_brain.live_call import LiveCall
+from sales_brain.database import ERRORS as DATABASE_ERRORS
 from sales_brain.store import Store
 from sales_brain.suggest import plan
 
@@ -160,6 +161,8 @@ class Conversation:
         if self._store and not self._answered:
             self._store.answered(self.call.call_id)
         self._answered = True
+        self._save_line("ai", also_said)
+        self._save_line("shopkeeper", words)
         missed = "" if heard is None else self._reply.text[max(0, heard) :].strip()
         asked = self._reply.text if heard is None else self._reply.text[: max(0, heard)]
         notes = ""
@@ -204,10 +207,21 @@ class Conversation:
 
     def hang_up(self) -> None:
         """End the call. If the AI is still working, it can't change the order any more."""
+        if self._store and not self._ended:
+            self._store.end_call(self.call.call_id)
         self._ended = True
         if self._new_product and self._store:  # he may have said "bas" first, so it wasn't offered
             self._store.forget_suggestion(self.call.call_id, self._new_product.sku)
             self._new_product = None
+
+    def _save_line(self, speaker: str, words: str) -> None:
+        """For the history. A problem saving it must not stop the call."""
+        if not (self._store and words.strip()):
+            return
+        try:
+            self._store.save_line(self.call.call_id, speaker, words.strip())
+        except DATABASE_ERRORS:
+            logs.call_problem(self.call.call_id, "line_not_saved")
 
     def _heard_about(self, text: str) -> None:
         """Once the AI has said the new product's name, it counts as offered."""
@@ -217,6 +231,8 @@ class Conversation:
     def try_again(self) -> Reply:
         """Ask for the reply again after AIUnavailable. Tools that already ran don't run again."""
         reply = self._answer()
+        self._save_line("ai", reply.text)
+        self._save_line("ai", reply.closing)
         self._heard_about(f"{reply.text} {reply.closing}")
         self._note_if_fed_up(reply)
         return reply

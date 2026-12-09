@@ -1,6 +1,8 @@
 from dataclasses import replace
 from datetime import date, time, timedelta
 
+from pathlib import Path
+
 import pytest
 
 from agent.conversation import Conversation
@@ -9,7 +11,7 @@ from agent.instructions import for_shop
 from sales_brain import settings, store as store_module
 from sales_brain.call_list import Reason, call_list, check_shop
 from sales_brain.cross_sell import pick_new_product
-from sales_brain.data import Callback, load
+from sales_brain.data import Callback, Memory, load
 from sales_brain.live_call import LiveCall
 from sales_brain.share import fair_shares
 from sales_brain.shelf import estimate
@@ -477,4 +479,20 @@ def test_command_line(calls, capsys):
     assert "wanted 6 Livon Serum 100 ml (P012), got 0, 40 in stock now" in shown and f'frustrated, "{ANGRY}"' in shown
     calls.store.close()
     assert store_module.main(["reset"]) == 0
-    assert not settings.DATABASE.exists()
+    if isinstance(settings.DATABASE, Path):
+        assert not settings.DATABASE.exists()
+    else:  # MySQL: no tables left
+        assert Store(load()).orders() == []
+
+
+def test_a_call_reads_only_its_distributors_shops(calls, workbook):
+    calls.order(P001=10).note_outcome("callback", "Call at 5", callback_day="2026-11-21", callback_time="17:00")
+    calls.order("R011", P002=3)  # another distributor
+    calls.store.close()
+    store = Store(workbook)
+    full = store.update(workbook)
+    some = store.update(workbook, shops=["R003", "R004"])
+    assert some.memory_of("R003") == full.memory_of("R003") and some.purchases["R003"] == full.purchases["R003"]
+    assert some.memory_of("R011") == Memory() and some.purchases["R011"] == workbook.purchases["R011"]  # not read
+    assert some.retailers is workbook.retailers  # nothing changed, so worked-out lists can be kept
+    assert store.update(workbook, shops=[]).memory == {}

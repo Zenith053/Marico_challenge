@@ -12,7 +12,6 @@ for both, even with the practice AI. `--speech sarvam` or `--speech azure` uses 
 import argparse
 import asyncio
 import logging
-import sqlite3
 import sys
 from contextlib import suppress
 from datetime import date, datetime
@@ -34,6 +33,8 @@ from agent.speech import VOICES, Azure, Sarvam, SpeechUnavailable, hints
 from sales_brain import logs, settings
 from sales_brain.call_list import call_list
 from sales_brain.data import Data, DataError, Retailer, load
+from sales_brain.database import ERRORS as DATABASE_ERRORS, Row
+from sales_brain.share import distributors_shops
 from sales_brain.store import Store
 
 PAGE = Path(__file__).with_name("page.html")
@@ -92,6 +93,28 @@ def create_app(
             "today": rows,
             "all": [_shop(shop) for shop in data.retailers.values() if not shop.do_not_call],
         }
+
+    @app.get("/api/history")
+    def history(shop: str | None = None) -> dict:
+        """Calls that are over, newest first, with their bills and what was said."""
+        store = Store(workbook)
+        try:
+            calls = store.history(shop, limit=200)
+        finally:
+            store.close()
+        for call in calls:
+            known = workbook.retailers.get(call["retailer_id"])
+            call["shop"] = _shop(known) if known else {"id": call["retailer_id"], "name": call["retailer_id"], "city": "", "language": ""}
+            notes = [note["kind"] for note in call["notes"]]
+            call["result"] = _result({
+                "status": call["order"] and call["order"]["status"], "total_inr": call["order"] and call["order"]["total_inr"],
+                "notes": ",".join(notes), "answered": call["answered"],
+            })
+            for item in call["order"]["items"] if call["order"] else []:
+                product = workbook.products.get(item["sku"])
+                item["name"] = f"{product.name} {product.pack_size}" if product else item["sku"]
+                item["value_inr"] = item["units"] * item["price_inr"]
+        return {"calls": calls}
 
     @app.post("/api/speak")
     def speak(sentence: Sentence, request: Request) -> Response:
@@ -188,13 +211,15 @@ def create_app(
 
         call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
-            data = store.update(workbook, today)
+            # Only this distributor's shops: they share its stock. Not every shop, which took minutes at 1 lakh.
+            distributor = workbook.retailers[shop_id].distributor_id
+            data = store.update(workbook, today, [shop.id for shop in distributors_shops(workbook, distributor)])
             ai = PracticeAI(data, shop_id, voice, delay) if model == "practice" else None
             talk = Conversation(
                 data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool, voice=voice,
                 model=model if ai is None else "",
             )
-        except (AIUnavailable, ValueError, sqlite3.Error) as error:
+        except (AIUnavailable, ValueError, *DATABASE_ERRORS) as error:
             await socket.send_json({"type": "refused", "text": str(error)})
             await socket.close()
             return
@@ -263,7 +288,7 @@ def _shop(shop: Retailer) -> dict:
     return {"id": shop.id, "name": shop.name, "city": shop.city, "language": shop.language}
 
 
-def _result(call: sqlite3.Row) -> dict:
+def _result(call: Row | dict) -> dict:
     if call["status"] == "confirmed":
         return {"state": "ordered", "note": f"Ordered ₹{call['total_inr']:,}"}
     notes = (call["notes"] or "").split(",")
@@ -286,7 +311,7 @@ def main(arguments: list[str] | None = None) -> int:
         workbook = load()
         Store(workbook).close()
         speech = SERVICES[options.speech]() if options.speech in SERVICES else None
-    except (DataError, OSError, SpeechUnavailable, sqlite3.Error) as problem:
+    except (DataError, OSError, SpeechUnavailable, *DATABASE_ERRORS) as problem:
         print(problem, file=sys.stderr)
         return 1
     print(f"Call page: http://127.0.0.1:{options.port}  (AI: {model}, Ctrl+C stops it)")

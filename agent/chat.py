@@ -6,7 +6,6 @@ uses requests to the AI, which are limited or paid.
 """
 
 import json
-import sqlite3
 import sys
 from datetime import datetime
 
@@ -14,6 +13,7 @@ from agent.conversation import Conversation, Reply, ToolUse
 from agent.ai import DEFAULT, MODELS, AIUnavailable
 from sales_brain import logs
 from sales_brain.data import DataError
+from sales_brain.database import ERRORS as DATABASE_ERRORS
 from sales_brain.store import open_store
 
 HANG_UP = "/end"
@@ -101,7 +101,7 @@ def main(arguments: list[str] | None = None) -> int:
     logs.start(live_mode=True)
     try:
         talk = _open(arguments[0].upper(), model)
-    except (AIUnavailable, DataError, OSError, ValueError, sqlite3.Error) as problem:
+    except (AIUnavailable, DataError, OSError, ValueError, *DATABASE_ERRORS) as problem:
         print(problem, file=sys.stderr)
         return 1
     chat(talk)
