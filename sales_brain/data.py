@@ -8,6 +8,7 @@ Run `python -m sales_brain.data` to see a summary.
 
 import re
 import sys
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -290,12 +291,27 @@ def load(path: Path = settings.DATA_FILE, today: date = settings.SNAPSHOT_DATE) 
     _check_links(sheets, errors)
     _stop_if(errors)
 
+    return _checked(sheets, workbook, today)
+
+
+def load_rows(rows: dict[str, Iterable[Sequence]], today: date = settings.SNAPSHOT_DATE) -> Data:
+    """The same as `load`, from each sheet's rows (header first) kept somewhere else, such as a
+    database (see `master`). Raises DataError in the same way."""
+    errors: list[str] = []
+    sheets = {name: _read_rows(name, iter(rows.get(name, ())), errors) for name in COLUMNS}
+    _stop_if(errors)
+    _check_links(sheets, errors)
+    _stop_if(errors)
+    return _checked(sheets, None, today)
+
+
+def _checked(sheets: dict, workbook, today: date) -> Data:
     for name, rows in sheets.items():
         log.debug("%s: %d rows", name, len(rows))
     warnings = _find_warnings(workbook, sheets, today)
     for warning in warnings:
         log.warning("%s", warning)
-    log.info("Loaded and checked the workbook, with %d warnings", len(warnings))
+    log.info("Loaded and checked the data, with %d warnings", len(warnings))
     return _build(sheets, warnings)
 
 
@@ -309,7 +325,10 @@ def _read_sheet(workbook, name: str, errors: list[str]) -> list[dict]:
         errors.append(f"{name}: sheet is missing")
         return []
 
-    rows = workbook[name].iter_rows(values_only=True)
+    return _read_rows(name, workbook[name].iter_rows(values_only=True), errors)
+
+
+def _read_rows(name: str, rows: Iterator[Sequence], errors: list[str]) -> list[dict]:
     header = [str(cell).strip() if cell is not None else "" for cell in next(rows, ())]
     missing = [column for column in COLUMNS[name] if column not in header]
     if missing:
@@ -401,7 +420,7 @@ def _find_warnings(workbook, sheets: dict, today: date) -> list[str]:
 
 
 def _compare_with_readme(workbook, sheets: dict) -> list[str]:
-    if "README" not in workbook.sheetnames:
+    if workbook is None or "README" not in workbook.sheetnames:
         return []
     records_line = next(
         (str(row[1]) for row in workbook["README"].iter_rows(values_only=True)

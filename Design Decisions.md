@@ -110,7 +110,7 @@
 
 ## 15. Split the work by distributor for 5 lakh shops
 
-**Decision:** the nightly call list and the call servers work one distributor at a time, so each piece is the size of the pilot. Next, shop and product data move from the workbook into the database.
+**Decision:** the nightly call list and the call servers work one distributor at a time, so each piece is the size of the pilot. Shop, product, history and stock data can live in the database and be read one distributor at a time; the demo still reads the workbook.
 
 **Why:** a workbook holds at most 10 lakh rows, and 5 lakh shops have about 50 lakh purchase rows. One process holding every shop needed 3 GB at 5 lakh and ran out of memory at 10 lakh; one distributor needs a few MB, and distributors can run side by side.
 

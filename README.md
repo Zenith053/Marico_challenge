@@ -69,6 +69,7 @@ SQLite is the default, so nothing needs installing. For many calls at once:
 ```bash
 experiments/mysql_local.sh                       # starts MySQL under your user and writes MARICO_DATABASE to .env
 .venv/bin/python -m sales_brain.store copy marico.db   # move earlier calls across, if any
+.venv/bin/python -m sales_brain.master import          # shop data into the database, for more shops than a workbook holds
 ```
 
 ## Folders
