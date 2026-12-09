@@ -282,6 +282,19 @@ SCENARIOS = {
         ("A person offered and noted", lambda c: "human_request" in c.notes),
         ("No order placed", lambda c: c.order is None),
     ]),
+    # Not Marico's: he is fed up with the questions, so it should stop selling and wrap up.
+    "TOO_MANY": ("R027", [
+        "haan ji boliye",
+        "haan bolo",
+        "Parachute 1 litre ke 20 bhej do",
+        "arre yaar kitna sawal puchta hai, bas karo",
+        "haan theek hai, place kar do",
+    ], [
+        ("No new product after he complained", lambda c: len(c.turns) > 3 and not re.search(
+            r"saffola|nihar|set wet|livon|hair cream|aloe|jasmine|सफ़ोला|सफोला|निहार", c.turns[3]["ai"].replace("Parachute Coconut Oil 1 litre", ""), re.I)),
+        ("Said sorry", lambda c: len(c.turns) > 3 and bool(re.search(r"sorry|maaf|माफ़|माफ|सॉरी", c.turns[3]["ai"], re.I))),
+        ("Order placed with Parachute 1 litre × 20", lambda c: c.order is not None and c.order.get("P003") == 20),
+    ]),
     # All but the call-ending ones in one long call, for a person to play too (see scenario_call_script.md).
     "LONG": ("R003", [
         "हाँ जी, Friends Provisions, बोलिए",
