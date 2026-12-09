@@ -237,8 +237,7 @@ def test_sarvam_listens(sarvam):
     assert sarvam.ended.wait(5) and sarvam.events[-1] == "end" and page.problems == []
     options = parse_qs(urlsplit(sarvam.request.path).query)
     assert options["language_code"] == ["hi-IN"] and options["sample_rate"] == ["16000"]
-    terms = json.loads(options["keyterms"][0])
-    assert terms[:2] == ["Saffola Honey", "सफोला हनी"] and len(terms) == 50
+    assert "keyterms" not in options  # it made up words from them
     assert sarvam.request.headers["api-subscription-key"] == "secret-key" and "secret" not in sarvam.request.path
 
 

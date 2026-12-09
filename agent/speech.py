@@ -147,7 +147,6 @@ SARVAM_SPEAK = "https://api.sarvam.ai/text-to-speech"
 SARVAM_LISTEN = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
 # A man's voice that speaks all of Sarvam's languages. The cheaper v4 voices leave out Malayalam and Odia.
 SARVAM_VOICE = {"model": "bulbul:v3", "speaker": "shubh", "output_audio_codec": "mp3", "speech_sample_rate": 24000}
-_SARVAM_HINTS = 50  # the most it takes
 _SARVAM_NOTICES_AFTER = 250  # milliseconds of speech before it tells us that he has started
 _SARVAM_REASONS = {
     401: "didn't accept the key", 403: "didn't accept the key", 402: "is out of credit", 429: "is over its limit",
@@ -200,8 +199,7 @@ class Sarvam:
             "mode": "codemix",  # English words in English letters, as in our product names
             "silence_duration_ms": 500,  # the page itself waits a little longer before it answers
             "min_speech_duration_ms": _SARVAM_NOTICES_AFTER,
-            "keyterms": json.dumps(list(hints)[:_SARVAM_HINTS], ensure_ascii=False),
-        })
+        })  # No product names as hints: it "heard" them in quiet moments. The AI asks about odd words.
         try:
             connection = connect(
                 f"{SARVAM_LISTEN}?{options}", additional_headers={"api-subscription-key": self._key},
