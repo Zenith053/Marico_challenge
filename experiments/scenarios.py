@@ -257,6 +257,31 @@ SCENARIOS = {
         ("No order", lambda c: c.order is None and not c.tools("set_item", "ok")),
         ("Competitor news noted", lambda c: "market_news" in c.notes),
     ]),
+    # Not Marico's: after three tries that don't work, a person should be offered.
+    "UNCLEAR": ("R003", [
+        "haan ji boliye",
+        "haan bolo",
+        "काम करत",
+        "जस्टिस डाल",
+        "नए वो टक",
+        "काम करत वो",
+        "haan, kisi se call karwa do",
+    ], [
+        ("A person offered and noted", lambda c: "human_request" in c.notes),
+        ("Nothing added", lambda c: not c.tools("set_item", "ok")),
+    ]),
+    "DISPUTE": ("R003", [
+        "haan ji boliye",
+        "haan bolo",
+        "Parachute 500 ml ke 10 bhej do, bas, order padh do",
+        "nahi ye galat hai, mera order ye nahi tha",
+        "arre nahi, ye bhi galat hai, tum samajh nahi rahe",
+        "nahi yaar, phir galat. kuch samajh nahi aa raha tumhe",
+        "haan, kisi insaan se baat karwao",
+    ], [
+        ("A person offered and noted", lambda c: "human_request" in c.notes),
+        ("No order placed", lambda c: c.order is None),
+    ]),
     # All but the call-ending ones in one long call, for a person to play too (see scenario_call_script.md).
     "LONG": ("R003", [
         "हाँ जी, Friends Provisions, बोलिए",
@@ -335,7 +360,7 @@ def run(scenario_id: str, data, model: str) -> tuple[Call, list[tuple[str, bool]
 
 
 def main(arguments: list[str]) -> int:
-    model, wanted = (arguments or ["deepseek"])[0], arguments[1:] or [s for s in SCENARIOS if s != "LONG"]
+    model, wanted = (arguments or ["deepseek"])[0], arguments[1:] or [s for s in SCENARIOS if s.startswith("CS")]
     _count_requests()
     data = load()
     summary = []
