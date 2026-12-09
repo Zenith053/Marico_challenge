@@ -419,10 +419,12 @@ async function speak(text, isReply = false) {
   const sentences = [...text.matchAll(/\S.*?(?:[.?!।](?=\s|$)|$)/gs)];
   utterances = [];  // Chrome can forget a sentence that nothing refers to
   let before = [];
+  const said = [];  // the service tells us words up to 2 s late, by when we may be a sentence or two on
   for (const [i, { 0: sentence, index }] of sentences.entries()) {  // one at a time, because Chrome cuts off long speech
     if (mine !== turn) return;
     const words = wordsOf(sentence);
-    speaking = { isReply, start: index, ours: [...before, ...words], since: Date.now(),
+    said.push(...words);
+    speaking = { isReply, start: index, ours: service ? [...said] : [...before, ...words], since: Date.now(),
       question: i === sentences.length - 1 && sentence.endsWith("?") };
     before = words;
     const now = speaking, aloud = readable(sentence);
@@ -453,6 +455,44 @@ const readable = sentence => sentence.replace(/(\d) g\b/g, "$1 gram").replace(/(
 // Speech from the service. A sentence that is being fetched is never asked for twice.
 const sounds = new Map();
 let player = null;
+
+// The service's voice goes to the speakers through a call connection from the page to itself.
+// Chrome's echo cancellation then knows what we play and removes it from the microphone, which
+// it doesn't do for an ordinary player on every computer. It adds about 50-75 ms.
+let speaker = null;  // { context, input } once it works, false if it didn't
+async function openSpeaker() {
+  if (speaker !== null) return;  // one for the whole page, so it stays tuned to the room
+  speaker = false;
+  let a = null, b = null;
+  try {
+    a = new RTCPeerConnection();
+    b = new RTCPeerConnection();
+    const context = new AudioContext();
+    await context.resume();
+    const input = context.createMediaStreamDestination();
+    a.onicecandidate = event => event.candidate && b.addIceCandidate(event.candidate);
+    b.onicecandidate = event => event.candidate && a.addIceCandidate(event.candidate);
+    const arrived = new Promise((done, fail) => {
+      b.ontrack = event => done(event.streams[0]);
+      setTimeout(() => fail(new Error("no sound came through")), 3000);
+    });
+    input.stream.getTracks().forEach(sound => a.addTrack(sound, input.stream));
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    const answer = await b.createAnswer();
+    answer.sdp = answer.sdp.replace(/(a=fmtp:\d+ [^\r\n]*useinbandfec=1)/, "$1;maxaveragebitrate=64000");
+    await b.setLocalDescription(answer);
+    await a.setRemoteDescription(answer);
+    const out = new Audio();
+    out.srcObject = await arrived;  // Chrome plays call sound only through an element
+    await out.play();
+    speaker = { context, input, out, a, b };
+  } catch (problem) {
+    a?.close();
+    b?.close();
+    tellOnce(`The voice plays without echo protection (${problem.message})`);
+  }
+}
 function getSound(text) {
   const key = `${language} ${text}`;
   if (!sounds.has(key)) {
@@ -474,6 +514,7 @@ async function play(sound, now, mine) {  // false if it couldn't be played
   if (!sound || mine !== turn) return false;
   const address = URL.createObjectURL(sound);
   const audio = player = new Audio(address);
+  if (speaker) speaker.context.createMediaElementSource(audio).connect(speaker.input);
   const played = await new Promise(done => {
     audio.onplaying = () => { now.since = Date.now(); };
     audio.onended = audio.onpause = () => done(true);
@@ -604,6 +645,7 @@ async function openMicrophone(forCall) {
     const stream = await navigator.mediaDevices.getUserMedia(
       { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const context = service ? await openSound(stream) : null;
+    if (service) await openSpeaker();
     if (socket === forCall) {
       track = stream.getAudioTracks()[0];
       samplesFrom = context;
@@ -1004,7 +1046,7 @@ function call(shopId) {
       $("where").textContent = news.text;
     } else if (news.type === "ended") {
       finished = true;
-      thinking = false; held = []; lateReply = null;
+      thinking = false; held = ""; lateReply = null;
       showNotes(news.notes);
       if (news.order) {
         const placed = news.order.confirmation_status === "confirmed";

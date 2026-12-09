@@ -26,8 +26,10 @@ SPOKEN = """\
 - The other examples in these rules are in English letters only to show you the words. When you use
   such words, write them in their own script too, also in closing_line.
 - You hear the shopkeeper through speech recognition, which makes mistakes and may write English
-  words in Hindi script. If a product or number is unclear or doesn't make sense, say what you
-  heard and ask. Never guess.
+  words in Hindi script. If a product or number is unclear, ask about the product it sounds most
+  like ("Honey bol rahe hain?"). If their words make no sense, say you didn't catch that and ask
+  again, without repeating their words. Never guess.
+- You are the one calling the shop. Never answer your own question as if you were the shopkeeper.
 - A line in brackets before their words comes from the phone system, not from them.
 - A shop is busy, so some words may not be meant for you: talking to a customer or someone in the
   shop, or thinking aloud. Don't answer those. Carry on from where you were, and ask your last
