@@ -4,7 +4,7 @@ from datetime import date, time, timedelta
 import pytest
 
 from agent.conversation import Conversation
-from agent.gemini import Answer
+from agent.ai import Answer
 from agent.instructions import for_shop
 from sales_brain import settings, store as store_module
 from sales_brain.call_list import Reason, call_list, check_shop

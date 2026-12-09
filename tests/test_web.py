@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from agent import gemini, web
+from agent import ai, web
 from agent.practice import to_english_letters
 from sales_brain import settings
 from sales_brain.data import load
@@ -276,7 +276,7 @@ def test_a_failed_reply_can_be_tried_again(page, monkeypatch):
     def fail_once(self, history):
         if not failed:
             failed.append(True)
-            raise gemini.AIUnavailable("Gemini didn't answer")
+            raise ai.AIUnavailable("Gemini didn't answer")
         return answer(self, history)
 
     monkeypatch.setattr(web.PracticeAI, "answer", fail_once)
@@ -289,7 +289,7 @@ def test_a_failed_reply_can_be_tried_again(page, monkeypatch):
 
 def test_after_hanging_up_the_ai_cannot_change_the_order(workbook):
     from agent.conversation import CallEnded, Conversation
-    from agent.gemini import Answer, ToolRequest
+    from agent.ai import Answer, ToolRequest
 
     class Slow:
         def answer(self, history):

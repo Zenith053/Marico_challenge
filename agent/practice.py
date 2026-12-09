@@ -1,4 +1,4 @@
-"""A simple stand-in for Gemini, so the call page can be used without sending anything to Google.
+"""A simple stand-in for the real AI, so the call page can be used without sending anything anywhere.
 
 It follows fixed rules and understands only simple orders such as "Parachute 500 ml 10", "haan",
 "nahi" and "bas". It uses the same tools as the real AI, so the order and stock are handled the
@@ -10,7 +10,7 @@ import re
 import time
 import unicodedata
 
-from agent.gemini import Answer, ToolRequest
+from agent.ai import Answer, ToolRequest
 from sales_brain.data import Data, Product
 from sales_brain.products import Match, search
 from sales_brain.suggest import plan

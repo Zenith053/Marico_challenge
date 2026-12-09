@@ -4,7 +4,7 @@ import pytest
 
 from agent import chat
 from agent.conversation import Conversation
-from agent.gemini import AIUnavailable, Answer, ToolRequest
+from agent.ai import AIUnavailable, Answer, ToolRequest
 from sales_brain.data import load
 
 

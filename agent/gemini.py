@@ -1,16 +1,17 @@
-"""The connection to Gemini. This is the only file that knows which AI we use.
+"""The connection to Gemini, through Google's own package. See ai.py for how AIs are chosen.
 
 The conversation stays with us (store=False), so every request sends all of it.
 """
 
 import re
 import time
-from dataclasses import dataclass
 
 from google import genai
 from google.genai import types
 
-from sales_brain import logs, settings
+from agent import ai
+from agent.ai import AIUnavailable, Answer, ToolRequest
+from sales_brain import logs, settings  # noqa: F401  settings is used by the tests
 
 # On the free plan, gemini-4-hydrogen allows only 20 requests a day, about one call. This one
 # allows far more and replies faster. With "minimal" thinking it ignored what the shopkeeper said.
@@ -22,44 +23,9 @@ WAITS_SECONDS = (1, 3, 6)  # before each new try, when Gemini is busy or fails
 log = logs.build.getChild("gemini")
 
 
-class AIUnavailable(Exception):
-    """Gemini couldn't answer. The message is safe to show and never has the key."""
-
-
-@dataclass(frozen=True)
-class ToolRequest:
-    id: str
-    name: str
-    arguments: dict
-
-
-@dataclass(frozen=True)
-class Answer:
-    text: str
-    requests: list[ToolRequest]
-    steps: list[dict]  # exactly as received, because Gemini needs them back unchanged
-
-
-def said(text: str) -> dict:
-    """What the shopkeeper said, as Gemini expects it."""
-    return {"type": "user_input", "content": [{"type": "text", "text": text}]}
-
-
-def tool_result(request: ToolRequest, result: str) -> dict:
-    return {
-        "type": "function_result",
-        "name": request.name,
-        "call_id": request.id,
-        "result": [{"type": "text", "text": result}],
-    }
-
-
 def read_key() -> str:
     """The key from GEMINI_API_KEY, or from the .env file in the project folder."""
-    key = settings.secret("GEMINI_API_KEY")
-    if not key:
-        raise AIUnavailable("There is no Gemini key. Put GEMINI_API_KEY=your-key in the .env file.")
-    return key
+    return ai.read_key("GEMINI_API_KEY", "Gemini")
 
 
 class Gemini:

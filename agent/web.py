@@ -1,7 +1,8 @@
 """The call page: today's shops, the live conversation, and the order as it fills in.
 
-Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice AI, which doesn't
-use Gemini. Run `python -m agent.web --gemini` to talk to the real AI.
+Run `python -m agent.web` and open http://127.0.0.1:8000. It uses the practice AI, which sends
+nothing anywhere. Run `python -m agent.web --ai gemini` (or another name from ai.MODELS) to talk to
+a real AI.
 
 With "Talk instead of typing", Chrome turns speech into text and back. It may use Google's servers
 for both, even with the practice AI. `--speech sarvam` or `--speech azure` uses that service instead
@@ -27,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from agent.chat import describe
 from agent.conversation import CallEnded, Conversation, ToolUse
-from agent.gemini import AIUnavailable
+from agent.ai import MODELS, AIUnavailable
 from agent.practice import PracticeAI
 from agent.speech import VOICES, Azure, Sarvam, SpeechUnavailable, hints
 from sales_brain import logs, settings
@@ -50,9 +51,10 @@ class Sentence(BaseModel):
 
 
 def create_app(
-    workbook: Data, use_gemini: bool = False, today: date = settings.TODAY, delay: float = 0, speech=None
+    workbook: Data, model: str = "practice", today: date = settings.TODAY, delay: float = 0, speech=None
 ) -> FastAPI:
-    """`speech` is a speech service such as `Sarvam`. Without one, the page uses Chrome's."""
+    """`model` is "practice" or a name from ai.MODELS. `speech` is a speech service such as
+    `Sarvam`. Without one, the page uses Chrome's."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     on_call: set[str] = set()  # shops being called right now, from any browser tab
 
@@ -85,7 +87,7 @@ def create_app(
             rows.append(row)
         return {
             "day": f"{today:%d %b %Y}",
-            "ai": "gemini" if use_gemini else "practice",
+            "ai": model,
             "speech": speech.name if speech else None,
             "today": rows,
             "all": [_shop(shop) for shop in data.retailers.values() if not shop.do_not_call],
@@ -187,8 +189,11 @@ def create_app(
         call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
             data = store.update(workbook, today)
-            ai = None if use_gemini else PracticeAI(data, shop_id, voice, delay)
-            talk = Conversation(data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool, voice=voice)
+            ai = PracticeAI(data, shop_id, voice, delay) if model == "practice" else None
+            talk = Conversation(
+                data, shop_id, call_id, today, ai=ai, store=store, on_tool=on_tool, voice=voice,
+                model=model if ai is None else "",
+            )
         except (AIUnavailable, ValueError, sqlite3.Error) as error:
             await socket.send_json({"type": "refused", "text": str(error)})
             await socket.close()
@@ -268,11 +273,14 @@ def _result(call: sqlite3.Row) -> dict:
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m agent.web", description="Open the call page.")
-    parser.add_argument("--gemini", action="store_true", help="use the real AI, which uses your Gemini limit")
+    parser.add_argument("--ai", choices=["practice", *MODELS], default="practice",
+                        help="practice sends nothing anywhere; the others use your limit or paid credit")
+    parser.add_argument("--gemini", action="store_true", help="the same as --ai gemini")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--delay", type=float, default=0, help="seconds the practice AI takes to answer, to try a slow call")
     parser.add_argument("--speech", choices=["chrome", *SERVICES], default="chrome", help="sarvam uses your paid credit, and azure your free limit")
     options = parser.parse_args(arguments)
+    model = "gemini" if options.gemini else options.ai
     logs.start(live_mode=True)
     try:
         workbook = load()
@@ -281,10 +289,10 @@ def main(arguments: list[str] | None = None) -> int:
     except (DataError, OSError, SpeechUnavailable, sqlite3.Error) as problem:
         print(problem, file=sys.stderr)
         return 1
-    print(f"Call page: http://127.0.0.1:{options.port}  ({'Gemini' if options.gemini else 'practice AI'}, Ctrl+C stops it)")
+    print(f"Call page: http://127.0.0.1:{options.port}  (AI: {model}, Ctrl+C stops it)")
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     # Only this computer can open it.
-    uvicorn.run(create_app(workbook, options.gemini, delay=options.delay, speech=speech), host="127.0.0.1", port=options.port, log_level="warning")
+    uvicorn.run(create_app(workbook, model, delay=options.delay, speech=speech), host="127.0.0.1", port=options.port, log_level="warning")
     return 0
 
 

@@ -7,7 +7,8 @@ import pytest
 
 from agent import gemini
 from agent.conversation import MOST_ROUNDS, Conversation
-from agent.gemini import AIUnavailable, Answer, Gemini, ToolRequest
+from agent.ai import AIUnavailable, Answer, ToolRequest, said
+from agent.gemini import Gemini
 from agent.tools import DECLARATIONS, Toolbox
 from sales_brain.data import load
 from sales_brain.live_call import LiveCall
@@ -350,7 +351,7 @@ def connect(*results):
 
 def test_gemini_returns_words_and_keeps_every_step():
     ai, requests, _ = connect(result(THOUGHT, HELLO))
-    answer = ai.answer([gemini.said("hi")])
+    answer = ai.answer([said("hi")])
     assert (answer.text, answer.requests) == ("Namaste", [])
     assert [s["type"] for s in answer.steps] == ["thought", "model_output"]
     assert requests[0]["store"] is False and requests[0]["system_instruction"] == "rules"

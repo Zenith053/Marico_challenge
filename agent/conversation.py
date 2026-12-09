@@ -6,7 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
-from agent import gemini, instructions
+from agent import instructions
+from agent.ai import DEFAULT, AIUnavailable, connect, said, tool_result
 from agent.tools import DECLARATIONS, Toolbox
 from sales_brain import logs, settings
 from sales_brain.data import Data
@@ -49,11 +50,13 @@ class Conversation:
         store: Store | None = None,
         on_tool: Callable[[ToolUse], None] | None = None,
         voice: bool = False,
+        model: str = DEFAULT,
     ):
         """Without a `store`, nothing is remembered after the call. `on_tool` hears about each
-        tool as soon as it has run, so that a screen can follow the order live."""
+        tool as soon as it has run, so that a screen can follow the order live. `model` is a name
+        from ai.MODELS, and `ai` an AI that is already connected, such as the practice AI."""
         self.call = LiveCall(data, retailer_id, call_id, today, store)
-        self._ai = ai or gemini.Gemini(instructions.for_shop(data, retailer_id, today, voice), DECLARATIONS)
+        self._ai = ai or connect(model, instructions.for_shop(data, retailer_id, today, voice), DECLARATIONS)
         self._toolbox = Toolbox(self.call)
         self._history: list[dict] = []
         self._reply = Reply()
@@ -89,7 +92,7 @@ class Conversation:
 
     def _send(self, words: str, missed: str = "", also_said: str = "", notes: str = "") -> Reply:
         self._toolbox.shopkeeper_spoke(words, missed, also_said)
-        self._history.append(gemini.said(notes + words))
+        self._history.append(said(notes + words))
         self._reply = Reply()
         return self.try_again()
 
@@ -119,7 +122,7 @@ class Conversation:
                 reply.tools.append(use)
                 if self._on_tool:
                     self._on_tool(use)
-                self._history.append(gemini.tool_result(request, json.dumps(result, ensure_ascii=False)))
+                self._history.append(tool_result(request, json.dumps(result, ensure_ascii=False)))
                 all_ok = all_ok and result["status"] == "ok"
                 if request.name == "end_call" and all_ok:
                     closing = self._less_ji(request.arguments["closing_line"].strip())
@@ -127,4 +130,4 @@ class Conversation:
                 reply.closing = closing
                 return reply
         logs.call_event(self.call.call_id, "ai_stuck", rounds=MOST_ROUNDS)
-        raise gemini.AIUnavailable("The AI kept using tools without replying")
+        raise AIUnavailable("The AI kept using tools without replying")

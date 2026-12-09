@@ -1,7 +1,8 @@
 """Chat with the AI in the terminal. You type as the shopkeeper.
 
-Run `python -m agent.chat R003`. Orders and notes are saved, and `python -m sales_brain.store`
-shows them. Each reply uses Gemini requests, and the free plan limits those.
+Run `python -m agent.chat R003`, or `python -m agent.chat R003 --ai sarvam` for another AI from
+ai.MODELS. Orders and notes are saved, and `python -m sales_brain.store` shows them. Each reply
+uses requests to the AI, which are limited or paid.
 """
 
 import json
@@ -10,7 +11,7 @@ import sys
 from datetime import datetime
 
 from agent.conversation import Conversation, Reply, ToolUse
-from agent.gemini import AIUnavailable
+from agent.ai import DEFAULT, MODELS, AIUnavailable
 from sales_brain import logs
 from sales_brain.data import DataError
 from sales_brain.store import open_store
@@ -78,17 +79,20 @@ def _json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 
-def _open(shop_id: str) -> Conversation:
+def _open(shop_id: str, model: str = DEFAULT) -> Conversation:
     data, store = open_store()
     if shop_id not in data.retailers:
         raise ValueError(f"There is no shop {shop_id}")
-    return Conversation(data, shop_id, f"CHAT-{datetime.now():%Y%m%d-%H%M%S}", store=store)
+    return Conversation(data, shop_id, f"CHAT-{datetime.now():%Y%m%d-%H%M%S}", store=store, model=model)
 
 
 def main(arguments: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if arguments is None else arguments
+    model = DEFAULT
+    if len(arguments) == 3 and arguments[1] == "--ai" and arguments[2] in MODELS:
+        arguments, model = arguments[:1], arguments[2]
     if len(arguments) != 1:
-        print("Give one shop, for example: python -m agent.chat R003", file=sys.stderr)
+        print(f"Give one shop, for example: python -m agent.chat R003 [--ai {'|'.join(MODELS)}]", file=sys.stderr)
         return 2
     try:
         import readline  # noqa: F401  lets the arrow keys work while typing
@@ -96,7 +100,7 @@ def main(arguments: list[str] | None = None) -> int:
         pass  # not on Windows
     logs.start(live_mode=True)
     try:
-        talk = _open(arguments[0].upper())
+        talk = _open(arguments[0].upper(), model)
     except (AIUnavailable, DataError, OSError, ValueError, sqlite3.Error) as problem:
         print(problem, file=sys.stderr)
         return 1
