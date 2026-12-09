@@ -311,7 +311,7 @@ def _checked(sheets: dict, workbook, today: date) -> Data:
     warnings = _find_warnings(workbook, sheets, today)
     for warning in warnings:
         log.warning("%s", warning)
-    log.info("Loaded and checked the data, with %d warnings", len(warnings))
+    log.info("Loaded and checked the %s, with %d warnings", "data" if workbook is None else "workbook", len(warnings))
     return _build(sheets, warnings)
 
 
