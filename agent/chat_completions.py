@@ -112,6 +112,15 @@ def _text(content: list[dict]) -> str:
     return " ".join(part["text"] for part in content if part.get("type") == "text" and part.get("text"))
 
 
+def _without_leftovers(text: str) -> str:
+    """The text up to any leftovers of a tool request: they can be in its words or in say_if_ok."""
+    leftover = _LEFTOVERS.search(text)
+    if not leftover:
+        return text
+    log.warning("Cut tool request leftovers from the AI's words")
+    return text[: leftover.start()].strip()
+
+
 def _read(result: dict) -> Answer:
     """The service's answer in our own format, or an empty one if it was cut off or failed."""
     try:
@@ -121,18 +130,16 @@ def _read(result: dict) -> Answer:
         return Answer("", [], [])
     if choice.get("finish_reason") not in ("stop", "tool_calls"):
         return Answer("", [], [])  # cut off, so none of it can be trusted
-    text = (message.get("content") or "").strip()
-    leftover = _LEFTOVERS.search(text)
-    if leftover:
-        log.warning("Cut tool request leftovers from the AI's words")
-        text = text[: leftover.start()].strip()
+    text = _without_leftovers((message.get("content") or "").strip())
     requests = []
     for call in message.get("tool_calls") or []:
         try:
             arguments = json.loads(call["function"]["arguments"] or "{}")
         except (json.JSONDecodeError, TypeError):
             arguments = {}  # our checks then answer that something is missing
-        requests.append(ToolRequest(call["id"], call["function"]["name"], arguments if isinstance(arguments, dict) else {}))
+        arguments = arguments if isinstance(arguments, dict) else {}
+        arguments = {key: _without_leftovers(value) if isinstance(value, str) else value for key, value in arguments.items()}
+        requests.append(ToolRequest(call["id"], call["function"]["name"], arguments))
     steps = [{"type": "model_output", "content": [{"type": "text", "text": text}]}] if text else []
     steps += [{"type": "function_call", "id": r.id, "name": r.name, "arguments": r.arguments} for r in requests]
     return Answer(text, requests, steps)

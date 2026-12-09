@@ -187,3 +187,11 @@ def test_leftovers_of_a_tool_request_are_never_said():
     answer = connection.answer([said("10 bhej do")])
     assert answer.text == "Livon Serum 100 ml भी 12 रख दूँ?"
     assert answer.steps[0]["content"][0]["text"] == answer.text and answer.requests[0].name == "set_item"
+
+
+def test_leftovers_are_cut_from_a_ready_reply_too():
+    ready = "Parachute 500 ml के 10 piece लग गए। Livon भी भेज दूँ?</｜DSML｜ parameter>\n</｜DSML｜ invoke>"
+    connection, _, _ = service(reply(None, ("set_item", {"sku": "P001", "quantity": 10, "unit": "piece", "say_if_ok": ready})), name="deepseek")
+    answer = connection.answer([said("10 bhej do")])
+    assert answer.requests[0].arguments["say_if_ok"] == "Parachute 500 ml के 10 piece लग गए। Livon भी भेज दूँ?"
+    assert answer.requests[0].arguments["quantity"] == 10
