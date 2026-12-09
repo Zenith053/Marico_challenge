@@ -159,6 +159,9 @@ let closing = "";  // the AI has said goodbye, and this is the last line before 
 let leaving = "";  // we are saying the last line: "finished" or "silent"
 let alsoSaid = "";  // what the page said by itself since the reply
 let hasSpoken = false;  // he has said something on this call
+let thinking = false;  // the AI is working on its reply, and we keep listening
+let held = "";  // what he said while it was thinking, to send instead of playing its reply
+let lateReply = null;  // a reply that came while he was still talking, kept until he finishes
 
 // Waiting, in milliseconds
 const SLOW_REPLY = 2800, VERY_SLOW_REPLY = 8000;  // the AI is taking long, so say something
@@ -644,6 +647,7 @@ function hear(quickEnds = 0) {
   const finish = () => {
     if (mine !== recognition) return;
     stopListening();
+    if (thinking) return holdWords(heard);
     const onlyBye = wordsOf(heard).every(word => is(word, "bye", "yes", "nod"));
     if (onlyBye && (closing || leaving === "finished")) answerBye(heard);
     else if (wantsAMoment(heard)) giveHimAMoment(heard);
@@ -734,6 +738,7 @@ async function talkAloud(text, isReply, quiet = QUIET, nudges = 0) {
 // If he says nothing, break the silence: first gently, then by asking the question again.
 function waitForHim(quiet = QUIET, nudges = 0) {
   clearTimeout(quietTimer);
+  if (thinking) return;  // he may be quiet because he is waiting for us
   if (leaving) {
     quietTimer = setTimeout(() => hangUp(leaving), AFTER_LAST_LINE);
     return;
@@ -817,6 +822,7 @@ function coverDelay(longer = false) {
   slowTimer = setTimeout(() => {
     const phrases = FILLERS[language];
     if (!phrases || !$("waiting")) return;
+    if ($("words").value) return coverDelay(longer);  // he is talking, so try again later
     const text = pickWait(phrases, longer);
     line(text, "ai");
     line("...", "ai").id = "waiting";
@@ -947,7 +953,9 @@ function call(shopId) {
   if ($("voice").checked) opening = openMicrophone(mine);
   reply = { text: "", reading: false };
   cut = null;
-  alsoSaid = closing = leaving = "";
+  alsoSaid = closing = leaving = held = "";
+  thinking = false;
+  lateReply = null;
   hasSpoken = false;
   told = new Set();
   microphone = true;
@@ -970,18 +978,20 @@ function call(shopId) {
       showOrder(news.order);
       showNotes(news.notes);
     } else if (news.type === "ai") {
-      reply = { text: news.text, reading: news.reading };
-      closing = news.closing;
-      cut = null;
-      alsoSaid = "";
-      if (news.text) line(news.text, "ai");
-      else $("waiting")?.remove();
-      listen();
-      if ($("voice").checked) sayReply(news);
-      else if (closing) waitForHim();
+      if (thinking && $("words").value) lateReply = news;  // he is mid-sentence: decide when he finishes
+      else takeReply(news);
     } else if (news.type === "problem") {
+      thinking = false;
+      lateReply = null;
+      stopListening();
       clearTimeout(slowTimer);
       setState("");
+      if (held) {  // what he added may be all the AI needs
+        listen();
+        const words = held;
+        held = "";
+        return sendWords(words, false);
+      }
       const row = line(`${news.text}. `, "info");
       add(row, "button", "Try again").onclick = () => {
         row.remove();
@@ -994,6 +1004,7 @@ function call(shopId) {
       $("where").textContent = news.text;
     } else if (news.type === "ended") {
       finished = true;
+      thinking = false; held = []; lateReply = null;
       showNotes(news.notes);
       if (news.order) {
         const placed = news.order.confirmation_status === "confirmed";
@@ -1024,13 +1035,63 @@ function call(shopId) {
   };
 }
 
-function sendWords(words) {
+// He spoke while the AI was thinking: an afterthought, or perhaps words to someone in the shop.
+function holdWords(words) {
+  $("words").value = "";
+  if (!wordsOf(words).every(word => is(word, "yes", "nod"))) {  // not only "hmm" or "haan"
+    line(words, "you");
+    line("...", "ai").id = "waiting";
+    held = `${held} ${words}`.trim();
+  }
+  if (lateReply) {
+    const news = lateReply;
+    lateReply = null;
+    return takeReply(news);
+  }
+  hear();
+}
+
+function takeReply(news) {
+  thinking = false;
+  stopListening();
+  reply = { text: news.text, reading: news.reading };
+  closing = news.closing;
+  cut = null;
+  alsoSaid = "";
+  if (held) {  // he said more while it was thinking
+    clearTimeout(slowTimer);
+    line(`Not said, because he added more: ${[news.text, news.closing].filter(Boolean).join(" ")}`, "info");
+    listen();
+    return sendHeld();
+  }
+  if (news.text) line(news.text, "ai");
+  else $("waiting")?.remove();
+  listen();
+  if ($("voice").checked) sayReply(news);
+  else if (closing) waitForHim();
+}
+
+// The reply is out of date, because he said more while it was thinking. He hears none of it, and
+// the AI is told so, as if he had interrupted it at the first word.
+function sendHeld() {
+  const words = held;
+  held = "";
+  cut = 0;
+  sendWords(words, false);
+}
+
+function sendWords(words, show = true) {
   words = words.trim();
   if (!words || !socket || $("words").disabled) return;
   stopVoice();
   $("words").value = "";
-  line(words, "you");
+  if (show) line(words, "you");
   wait();
+  thinking = true;
+  if ($("voice").checked && microphone) {
+    hear();  // keep listening while it thinks
+    setState("Thinking");
+  }
   hasSpoken = true;
   closing = leaving = "";
   checkedStock = false;

@@ -29,6 +29,9 @@ SPOKEN = """\
   words in Hindi script. If a product or number is unclear or doesn't make sense, say what you
   heard and ask. Never guess.
 - A line in brackets before their words comes from the phone system, not from them.
+- A shop is busy, so some words may not be meant for you: talking to a customer or someone in the
+  shop, or thinking aloud. Don't answer those. Carry on from where you were, and ask your last
+  question again if it still needs an answer.
 - If it says they interrupted you, reply to what they said and don't restart your old sentence.
   Don't act as if they know what they may not have heard. If it still matters, such as a product
   you were suggesting, bring it up again later. If it was the order read-back, use read_order
