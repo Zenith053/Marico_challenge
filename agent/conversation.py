@@ -31,27 +31,50 @@ _FED_UP = re.compile(
     re.IGNORECASE,
 )
 
-# Words that show a sentence of his is English. Left out: English words that Hindi speech uses all the
-# time ("please", "okay", "yes", "thank you", "order", "total"), and Hindi words in English letters
-# that look English ("do", "me", "so", "us"). "is", "the" and "to" are in, as one alone doesn't count.
+# Is a sentence of his English? Listening writes Hindi in Devanagari, and a typed chat writes it in
+# English letters, so a sentence with any Hindi word in it isn't English. Words of both languages
+# ("to", "do", "is", "me", "the", "are") and words that say little ("ok", "yes", "thanks") don't count.
+_HINDI = frozenset((
+    "haan han haa ha haanji hanji nahi nahin nai nhi na mat kya kyu kyun kyon kaise kitna kitne kitni kab "
+    "kahan kaun kuch koi hai hain hu hoon hun ho tha thi thay raha rahe rahi gaya gaye gayi gya hoga hogi "
+    "honge ka ke ki ko se mein mai pe par ye yeh wo woh vo aur bhi ya phir fir abhi ab jab tab kal aaj parso "
+    "bhej bhejo bhejna bhejdo bhejiye bhejte bhejenge bhijwa kar karo karna kardo karde kariye kijiye karenge "
+    "karunga karta karte de dena dedo dijiye diya diye lo le lena lelo lijiye liya liye chahiye chaiye chahie "
+    "wala wale wali waala maal saman samaan baar pichhli pichli agle agla agli hafte hafta din mahina mahine "
+    "tarikh baje subah shaam sham dopahar raat bolo boliye bol batao bataiye batana suno suniye ruko rukiye "
+    "dekho dekhiye padh padho padhiye likh likho likhiye laga lagao lagado rakh rakho rakhiye rakhna hata "
+    "hatao hatado chhodo chodo rehne rehnedo ek teen char chaar paanch panch chhe saat aath nau das bees "
+    "pachas sau aap aapka aapki aapke apna apni apne hum humko hame hamein mujhe mera meri mere tum tumhe "
+    "uska uski uske iska iski iske isme usme inme unme isko usko bhi sirf bilkul zaroor jarur jaldi zyada "
+    "jyada kam thoda thodi itna itne utna bahut bohot toh lekin magar kyunki matlab yaar arre arey bhai "
+    "bhaiya ji dukaan dukan paisa paise rupaye milega milta chalega theek thik achha acha accha sahi galat "
+    "bas chalo shukriya dhanyavaad dhanyawad namaste namaskar"
+).split())
+_BOTH = frozenset("to do is me the so us main bus in hi are he".split())
+_FILLERS = frozenset("ok okay yes yeah yep no nope thanks thank sorry hello hmm uh um ah oh".split())
 _ENGLISH = frozenset((
-    "i i'm i'll i've you your you're we we'll will would shall should can could have has had it it's this "
-    "that that's what what's how many much and of for with be is are the to in just let let's a an my our "
-    "there here any anything else some also add send want need don't dont not go ahead read out all only "
-    "more instead actually now right sure fine one same as but if than tell give take put keep speak talk "
-    "continue english place confirm change remove cancel"
+    "i i'm i'll i've i'd my you your you're we we'll we're our they them their it it's its this that that's "
+    "these those what what's which who where when why how will would shall should can could can't have has "
+    "had been be was were am does did don't doesn't didn't won't not and or but if of for with from at on "
+    "by about than as a an all any some every enough only more less much many again also just now then "
+    "there here already still quite really actually maybe please fine good great right sure let let's tell "
+    "talk speak continue english go ahead come take keep put make see look wait same done finished think "
+    "know need want send add remove change cancel place confirm read out total price order stock call later "
+    "tomorrow today week next last time left sell sold selling buy bought got get give one two"
 ).split())
 _UNITS = frozenset("ml l litre liter litres liters kg g gm gram grams piece pieces pc pcs box boxes dozen "
-                   "carton cartons case cases packet packets bottle bottles".split())
+                   "carton cartons case cases packet packets bottle bottles dabba dabbe dibba dibbe peti".split())
 ENGLISH_NOW = "(They are speaking English now: reply in English, also in say_if_ok and closing_line.)\n"
 
 
 def _speaks_english(words: str, names: frozenset[str]) -> bool:
-    """A whole sentence in English, not Hindi with a few English words in it: at least two English
-    words, and at least half of his words other than product names and units."""
-    tokens = [t for t in re.findall(r"[a-z']+|[ऀ-෿]+", words.lower()) if t not in names and t not in _UNITS]
-    english = sum(t in _ENGLISH for t in tokens)
-    return english >= 2 and english >= 0.5 * len(tokens)
+    """A sentence in English: no Hindi word, at least 3 words that say something, 2 of them common
+    English words. Product names, units and numbers aren't counted."""
+    tokens = [t for t in re.findall(r"[a-z']+|[\u0900-\u0dff]+", words.lower()) if t not in names and t not in _UNITS]
+    if any(t in _HINDI or not t.isascii() for t in tokens):
+        return False
+    meaningful = [t for t in tokens if t not in _BOTH and t not in _FILLERS]
+    return len(meaningful) >= 3 and sum(t in _ENGLISH for t in meaningful) >= 2
 
 
 def _product_words(data: Data) -> frozenset[str]:

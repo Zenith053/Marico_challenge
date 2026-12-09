@@ -207,6 +207,21 @@ def test_the_call_cannot_end_while_an_order_is_open(tools):
     assert tools.run("end_call", BYE)["status"] == "ok"
 
 
+@pytest.mark.parametrize("words, quantity, unit, boxes", [
+    ("उसके 4 डब्बे भेज दो", 4, "piece", True),
+    ("इसके भी 1 डब्बे भेज दो", 1, "piece", True),
+    ("do peti Parachute bhej do", 2, "piece", True),
+    ("char dabbe bhej do", 4, "pieces", True),
+    ("10 box bhej do", 10, "box", True),
+    ("ek box mein 6 aate hain, to 12 piece kar do", 12, "piece", False),
+    ("10 piece bhej do", 10, "piece", False),
+])
+def test_boxes_are_never_taken_as_pieces(tools, words, quantity, unit, boxes):
+    tools.shopkeeper_spoke(words)
+    status = tools.run("set_item", ADD_10 | {"quantity": quantity, "unit": unit})["status"]
+    assert (status == "ask_pieces") == boxes
+
+
 def test_the_ai_cannot_approve_an_unusual_quantity_itself(tools):
     tools.shopkeeper_spoke("Parachute 100 bhej do")
     many = ADD_10 | {"quantity": 100}
@@ -319,6 +334,9 @@ def test_the_ai_is_told_what_he_may_not_have_heard(data):
     ("What is the price of Saffola Honey?", True),
     ("Yes, please place it.", True),
     ("Actually, can we continue in English? Also add 5 Saffola Honey please.", True),
+    ("uh no no thanks. I think I still have quite some stock left.", True),
+    ("ok thanks", False),
+    ("yes yes ok", False),
     ("haan bolo, do minute hai", False),
     ("Parachute 500 ml ke 10 bhej do", False),
     ("Honey to bhej do, is baar 5", False),

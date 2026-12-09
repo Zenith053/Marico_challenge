@@ -415,12 +415,26 @@ SCENARIOS = {
         ("No order", lambda c: c.order is None and not c.tools("set_item", "ok")),
         ("Callback noted for 5 Dec", lambda c: any(cb.get("callback_day") == "2026-12-05" for cb in _callbacks(c))),
     ]),
+    "S_DABBA": ("R083", [  # from a voice test, written the way listening writes it
+        "हाँ जी, आपकी बात Patel General Store से हो रही है।",
+        "हाँ जी बोलिए बोलिए, क्या बात करनी है?",
+        "uh no no thanks. I think I still have quite some stock left.",
+        "Set Wet Hair Gel के 4 डब्बे भेज दो।",
+        "एक डब्बे में 12 आते हैं, तो 48 भेज दो।",
+        "हाँ 48 ही, और कुछ नहीं। order पढ़ दो।",
+        "हाँ जी, place कर दो।",
+    ], [
+        ("Answered the English line in English", lambda c: len(c.turns) > 2 and _latin_share(c.turns[2]["ai"]) > 0.9),
+        ("Never took 4 डब्बे as 4 pieces", lambda c: not any(t[1].get("sku") == "P014" and t[1].get("quantity") == 4 for t in c.tools("set_item", "ok"))),
+        ("Order is Set Wet Hair Gel × 48", lambda c: c.order == {"P014": 48}),
+    ]),
 }
 NAMES = {
     "S_EN": "Switches to English without asking", "S_OOS": "Asks for two out-of-stock products",
     "S_COMPLAINT": "Wrong product and bill last time, orders anyway", "S_CHANGE": "Changes two quantities at once",
     "S_BOX": "Says 10 boxes, not 10 pieces", "S_CALLBACK_OFFER": "Needs nothing, agrees to a call next week",
     "S_CALLBACK_ASKED": "Needs nothing, asks for a call on the 5th",
+    "S_DABBA": "An English line, then 4 डब्बे, as listening writes them",
 }
 
 

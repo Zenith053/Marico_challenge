@@ -7,7 +7,7 @@ import re
 import unicodedata
 
 from sales_brain import logs
-from sales_brain.live_call import MOODS, OUTCOMES, TRIAL_RESULTS, LiveCall
+from sales_brain.live_call import MOODS, OUTCOMES, PIECES, TRIAL_RESULTS, LiveCall
 
 _SKU = {"type": "string", "description": "The product's code from the product list, such as P001"}
 
@@ -127,6 +127,26 @@ _FINISHED = re.compile(
 _NO_BEFORE = {"not", "no", "don't", "dont", "never"}  # English puts "no" before the number it turns down
 
 
+# Words for a box, carton or case. We aren't told what one holds, so they are never pieces.
+BOX_WORDS = {
+    unicodedata.normalize("NFC", word) for word in (
+        "box boxes dabba dabbe dabbo dabbon daba dabe dibba dibbe dibbo dibbon peti petiyan petiya carton cartons "
+        "case cases डब्बा डब्बे डब्बों डब्बो डिब्बा डिब्बे डिब्बों डिब्बो पेटी पेटियां पेटियाँ बॉक्स बोक्स कार्टन केस"
+    ).split()
+}
+
+
+def _boxes_in(words: str) -> set[int]:
+    """The numbers he said right before a box word: 4 in "4 डब्बे" or "char dabbe", but not 60 in
+    "ek box mein 6 aate hain, to 60 piece"."""
+    tokens = re.findall(r"\d+|[^\s\d.,!?;:\"'()।…-]+", unicodedata.normalize("NFC", words).lower())
+    return {
+        int(before) if before.isdigit() else _NUMBERS[before]
+        for before, token in zip(tokens, tokens[1:])
+        if token in BOX_WORDS and (before.isdigit() or before in _NUMBERS)
+    }
+
+
 def _said_exactly(number: float, words: str) -> bool:
     """He said this number, and not "9 nahi" or "नौ पीस नहीं"."""
     return number in _numbers_in(words, without_denied=True)
@@ -196,7 +216,8 @@ DECLARATIONS = [
         unit={
             "type": "string",
             "description": "The unit the shopkeeper used, in English and singular: piece, dozen, litre, ml, "
-            "kg, gram, box, carton or case. Use piece if they said only a number. Never convert it yourself.",
+            "kg, gram, box (also dabba, डब्बा, डिब्बा, peti, पेटी), carton or case. Use piece if they said only a "
+            "number. Never convert it yourself.",
         },
         say_if_ok={
             "type": "string",
@@ -364,6 +385,8 @@ class Toolbox:
             too_early = "no_number"
         elif name == "note_reaction" and not self._are_his(arguments["their_words"]):
             too_early = "not_their_words"
+        elif name == "set_item" and self._boxes_as_pieces(arguments):
+            too_early = "ask_pieces"
         elif name == "set_item" and arguments in self._unusual:
             too_early = "check_quantity"
         elif name == "set_item" and not self._agreed(arguments["quantity"]):
@@ -382,6 +405,13 @@ class Toolbox:
         if answer["status"] == "check_quantity":
             self._unusual.append(arguments)
         return answer
+
+    def _boxes_as_pieces(self, arguments: dict) -> bool:
+        """He said that many boxes, and the AI sent them as pieces: "4 डब्बे" as 4 pieces."""
+        unit = str(arguments.get("unit") or "piece").strip().lower()
+        if unit not in PIECES and unit.removesuffix("s") not in PIECES:
+            return False
+        return arguments.get("quantity") in _boxes_in(f"{self._words_before} {self._words}")
 
     def _agreed(self, quantity) -> bool:
         """He said this number, or yes to it. Sarvam's AI once took "it sold very well" as a yes to 6."""
