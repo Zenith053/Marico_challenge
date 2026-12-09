@@ -15,7 +15,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable
 from contextlib import suppress
 from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from sales_brain import logs, settings
@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS transcript (  -- what was said, line by line
     id INTEGER PRIMARY KEY, call_id TEXT NOT NULL REFERENCES calls (call_id), speaker TEXT NOT NULL,
     words TEXT NOT NULL, said_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS on_call (  -- one call to a shop at a time, even from several servers
+    retailer_id TEXT PRIMARY KEY, call_id TEXT NOT NULL, since TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS calls_by_shop ON calls (retailer_id);
 CREATE INDEX IF NOT EXISTS calls_by_day ON calls (day);
 CREATE INDEX IF NOT EXISTS notes_by_call ON follow_ups (call_id);
@@ -121,6 +124,9 @@ CREATE TABLE IF NOT EXISTS reactions (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} NOT NULL, mood {_KEY} NOT NULL, words TEXT NOT NULL,
     UNIQUE (call_id, words(255)), {_CALL}
 ) {_MYSQL};
+CREATE TABLE IF NOT EXISTS on_call (
+    retailer_id {_KEY} PRIMARY KEY, call_id {_ID} NOT NULL, since VARCHAR(32) NOT NULL
+) {_MYSQL};
 CREATE TABLE IF NOT EXISTS transcript (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, call_id {_ID} NOT NULL, speaker {_KEY} NOT NULL, words TEXT NOT NULL,
     said_at VARCHAR(32) NOT NULL, {_CALL}
@@ -129,8 +135,9 @@ CREATE TABLE IF NOT EXISTS transcript (
 # Parents first, for copying and deleting.
 TABLE_ORDER = (
     "stock", "calls", "suggestions", "shelf_counts", "orders", "order_items", "follow_ups", "trial_results",
-    "missed", "reactions", "transcript",
+    "missed", "reactions", "transcript", "on_call",
 )
+CLAIM_MINUTES = 30  # a claim this old is from a server that stopped during a call
 
 # A later note of these kinds replaces the earlier one from the same call.
 ONE_PER_CALL = ("callback", "human_request")
@@ -208,6 +215,28 @@ class Store:
                        WHERE this.call_id = ? AND earlier.number < this.number)""",
                 (call_id,),
             )
+
+    @_again_if_deadlocked
+    def claim(self, retailer_id: str, call_id: str) -> bool:
+        """Mark the shop as on a call. False if another call, from any server, has it."""
+        now = datetime.now()
+        with self._together():
+            if self._db.execute(
+                "UPDATE on_call SET call_id = ?, since = ? WHERE retailer_id = ? AND since < ?",
+                (call_id, now.isoformat(timespec="seconds"), retailer_id,
+                 (now - timedelta(minutes=CLAIM_MINUTES)).isoformat(timespec="seconds")),
+            ).rowcount:
+                return True
+            self._db.execute(
+                self._db.pick("INSERT OR IGNORE INTO", "INSERT IGNORE INTO") + " on_call VALUES (?, ?, ?)",
+                (retailer_id, call_id, now.isoformat(timespec="seconds")),
+            )
+            holder = self._db.execute("SELECT call_id FROM on_call WHERE retailer_id = ?", (retailer_id,)).fetchone()
+        return holder is not None and holder["call_id"] == call_id
+
+    @_again_if_deadlocked
+    def release(self, retailer_id: str, call_id: str) -> None:
+        self._db.execute("DELETE FROM on_call WHERE retailer_id = ? AND call_id = ?", (retailer_id, call_id))
 
     @_again_if_deadlocked
     def end_call(self, call_id: str) -> None:

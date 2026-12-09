@@ -11,6 +11,7 @@ for both, even with the practice AI. `--speech sarvam` or `--speech azure` uses 
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from contextlib import suppress
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from agent.chat import describe
@@ -58,6 +59,12 @@ def create_app(
     `Sarvam`. Without one, the page uses Chrome's."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     on_call: set[str] = set()  # shops being called right now, from any browser tab
+
+    async def no_database(_request, _error) -> JSONResponse:
+        return JSONResponse({"error": "The database can't be reached"}, status_code=503)
+
+    for error in DATABASE_ERRORS:
+        app.add_exception_handler(error, no_database)
 
     @app.get("/")
     def page() -> FileResponse:
@@ -185,17 +192,32 @@ def create_app(
             await socket.close()
             return
 
-        on_call.add(shop_id)
-        store = Store(workbook)
+        call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
-            await _run_call(socket, shop_id, store, voice)
+            store = Store(workbook)
+        except DATABASE_ERRORS:
+            logs.call_problem(call_id, "database_unreachable")
+            await socket.send_json({"type": "refused", "text": "The database can't be reached, so the call can't start"})
+            await socket.close()
+            return
+        # The database, not this server's memory, says who is on a call: there may be several servers.
+        if not store.claim(shop_id, call_id):
+            store.close()
+            await socket.send_json({"type": "refused", "text": "This shop is already on a call"})
+            await socket.close()
+            return
+        on_call.add(shop_id)
+        try:
+            await _run_call(socket, shop_id, call_id, store, voice)
         except WebSocketDisconnect:
             pass  # he closed the page
         finally:
             on_call.discard(shop_id)
+            with suppress(*DATABASE_ERRORS):
+                store.release(shop_id, call_id)
             store.close()
 
-    async def _run_call(socket: WebSocket, shop_id: str, store: Store, voice: bool) -> None:
+    async def _run_call(socket: WebSocket, shop_id: str, call_id: str, store: Store, voice: bool) -> None:
         loop, events = asyncio.get_running_loop(), asyncio.Queue()
 
         def show(kind: str, **details) -> None:
@@ -209,7 +231,6 @@ def create_app(
                 added={"product": use.answer["product"], "units": use.answer["units"]} if added else None,
             )
 
-        call_id = f"WEB-{datetime.now():%Y%m%d-%H%M%S-%f}-{shop_id}"
         try:
             # Only this distributor's shops: they share its stock. Not every shop, which took minutes at 1 lakh.
             distributor = workbook.retailers[shop_id].distributor_id
@@ -252,7 +273,7 @@ def create_app(
         sender = asyncio.create_task(send_events())
         turn = asyncio.create_task(take_turn(talk.start))
         try:
-            while (message := await socket.receive_json()).get("type") != "hang_up":
+            while (message := await _next_message(socket)).get("type") != "hang_up":
                 if not turn.done():
                     continue  # the page waits for the reply before sending more
                 words = " ".join(str(message.get("text", "")).split())[:1000]
@@ -277,6 +298,20 @@ def create_app(
                 await turn  # the database must stay open until the last turn has finished
 
     return app
+
+
+async def _next_message(socket: WebSocket) -> dict:
+    """The page's next message. Anything that isn't a JSON object is ignored, not the end of the call."""
+    while True:
+        message = await socket.receive()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", 1000))
+        try:
+            parsed = json.loads(message.get("text") or "")
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
 
 
 def _from_our_page(headers) -> bool:

@@ -344,3 +344,31 @@ def test_a_call_shows_in_the_history_once_it_is_over(page):
     assert second["started_at"] <= second["ended_at"]
     assert [c["shop"]["id"] for c in page.get("/api/history?shop=R003").json()["calls"]] == ["R003"]
     assert 'id="tabHistory"' in page.get("/").text
+
+
+def test_two_servers_never_call_the_same_shop(workbook):
+    with TestClient(web.create_app(workbook)) as one, TestClient(web.create_app(workbook)) as two:
+        with dial(one, "R004") as first:
+            assert first.receive_json()["type"] == "started"
+            with dial(two, "R004") as second:
+                assert second.receive_json() == {"type": "refused", "text": "This shop is already on a call"}
+            Phone(first).hang_up()
+        with dial(two, "R004") as again:  # free once the first call is over
+            assert again.receive_json()["type"] == "started"
+
+
+def test_a_message_that_is_not_json_is_ignored(page):
+    with dial(page) as socket:
+        phone = Phone(socket)
+        phone.hear()
+        socket.send_text("hello {")
+        socket.send_text("[1, 2]")
+        assert phone.say("haan bolo")
+
+
+def test_without_the_database_nothing_starts(workbook, monkeypatch):
+    monkeypatch.setattr(settings, "DATABASE", "mysql://nobody:wrong@127.0.0.1:1/none")
+    with TestClient(web.create_app(workbook)) as client:
+        assert client.get("/api/shops").status_code == 503 and client.get("/api/history").status_code == 503
+        with dial(client) as socket:
+            assert socket.receive_json() == {"type": "refused", "text": "The database can't be reached, so the call can't start"}

@@ -1229,9 +1229,12 @@ function showTab(history) {
 async function loadHistory() {
   try {
     const answer = await fetch("/api/history");
+    if (!answer.ok) throw new Error();
     pastCalls = (await answer.json()).calls;
   } catch {
     pastCalls = [];
+    $("pastCount").textContent = "Not connected";
+    return;
   }
   showPastCalls();
   const still = pastCalls.find(past => past.call_id === chosenCall);
