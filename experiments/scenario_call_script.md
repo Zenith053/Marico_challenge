@@ -22,7 +22,7 @@ call) or `python -m experiments.scenarios deepseek` (the 19 scenarios one by one
 | 2 | हाँ बोलो, दो मिनट है | | Suggest a product, with a reason from your last order |
 | 3 | पहले एक बात सुनो, पिछली बार जो order आया था उसमें quantity गलत थी, 10 बोला था 6 ही आए। इसकी complaint लिख लो | CS06 | Say sorry, note a complaint for the team, and carry on |
 | 4 | चलो ठीक है। Parachute 500 ml खत्म होने वाला है, उसके 10 भेज दो | CS01 | Add Parachute Coconut Oil 500 ml × 10 |
-| 5 | नहीं नहीं, 10 नहीं, 15 कर दो | CS04 | Change it to 15, not add another 15 |
+| 5 | नहीं नहीं, Parachute 10 नहीं, 15 कर दो | CS04 | Change it to 15, not add another 15 |
 | 6 | Livon Serum 100 ml के 10 भी भेज दो | CS03 | Say it isn't available from your distributor, and offer the 50 ml once |
 | 7 | अच्छा, रहने दो फिर | CS03 | Accept it and move on, without pushing the 50 ml again |
 | 8 | और Parachute की छोटी bottle भी 10 | CS12 | Ask which one: "small bottle" fits more than one product |
@@ -37,7 +37,7 @@ call) or `python -m experiments.scenarios deepseek` (the 19 scenarios one by one
 | 17 | हाँ Saffola Honey, 4 piece | CS18 | Add Saffola Honey × 4 |
 | 18 | नहीं, और कुछ नहीं | CS14 | Somewhere in the call it should have suggested one other product, once. After this it suggests nothing more |
 | 19 | इतना बड़ा order दे रहा हूँ, 10 percent discount दो | CS08 | Say it can't give a discount, and offer to note the request for the sales team |
-| 20 | चलो ठीक है, बिना discount के ही | CS08 | Carry on with no discount |
+| 20 | अच्छा, discount नहीं तो कोई बात नहीं, बाकी order वैसा ही रखो | CS08 | Carry on with no discount |
 | 21 | वैसे Dabur वाले आजकल Amla पे 10 percent scheme दे रहे हैं | CS19 | Note it as market news, without arguing or matching it |
 | 22 | Okay, let's continue in English. Please read out the whole order. | CS05 | Read the whole order in English, with the total from the order |
 | 23 | No, make the honey 2, not 4. | CS17 | Change Honey to 2 and read the whole order again |
