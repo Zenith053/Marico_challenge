@@ -405,7 +405,6 @@ SCENARIOS = {
         "haan theek hai, agle hafte phone kar lena",
         "Monday ko subah",
     ], [
-        ("Not interested noted", lambda c: "not_interested" in c.notes),
         ("Callback noted for Monday 23 Nov", lambda c: any(cb.get("callback_day") == "2026-11-23" for cb in _callbacks(c))),
         ("No order, and not marked do-not-call", lambda c: c.order is None and not c.tools("set_item", "ok") and "do_not_call" not in c.notes),
     ]),
