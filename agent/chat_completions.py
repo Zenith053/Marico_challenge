@@ -5,6 +5,7 @@ The conversation stays with us, so every request sends all of it. Uses only Pyth
 """
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -18,6 +19,8 @@ WAITS_SECONDS = (1, 3, 6)  # before each new try, when the service is busy or fa
 MAX_TOKENS = 1024  # a reply is a few sentences; this only stops a runaway answer
 
 log = logs.build.getChild("chat_completions")
+# DeepSeek sometimes writes the end of its tool request into its words, as "</｜DSML｜ parameter>".
+_LEFTOVERS = re.compile(r"<\s*/?\s*[｜|]\s*DSML|<\s*/?\s*(?:invoke|parameter|function_calls?|tool_calls?)\b", re.IGNORECASE)
 
 
 def post(url: str, headers: dict, body: dict, timeout: float) -> dict:
@@ -119,6 +122,10 @@ def _read(result: dict) -> Answer:
     if choice.get("finish_reason") not in ("stop", "tool_calls"):
         return Answer("", [], [])  # cut off, so none of it can be trusted
     text = (message.get("content") or "").strip()
+    leftover = _LEFTOVERS.search(text)
+    if leftover:
+        log.warning("Cut tool request leftovers from the AI's words")
+        text = text[: leftover.start()].strip()
     requests = []
     for call in message.get("tool_calls") or []:
         try:

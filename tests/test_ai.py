@@ -179,3 +179,11 @@ def test_our_checks_still_stop_another_ai(data):
     talk = Conversation(data, "R003", "test-call", ai=bot)
     talk.say("Parachute 10")
     assert talk.call.confirmed_order is None
+
+
+def test_leftovers_of_a_tool_request_are_never_said():
+    words = "Livon Serum 100 ml भी 12 रख दूँ?</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"  # DeepSeek wrote this
+    connection, _, _ = service(reply(words, ("set_item", {"sku": "P001", "quantity": 10, "unit": "piece"})), name="deepseek")
+    answer = connection.answer([said("10 bhej do")])
+    assert answer.text == "Livon Serum 100 ml भी 12 रख दूँ?"
+    assert answer.steps[0]["content"][0]["text"] == answer.text and answer.requests[0].name == "set_item"

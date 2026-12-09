@@ -118,6 +118,12 @@ def _said_number(number: float, words: str) -> bool:
     return bool(said) and min(said) <= number <= max(said)
 
 
+# Words for "finished", "run out". "No" words such as "nahi bacha" count as well.
+_FINISHED = re.compile(
+    r"khatam|khatm|khtm|khallas|finish|zero|empty|sold out|out of stock|ख़त्म|खत्म|खतम|ख़तम|खल्लास|"
+    r"खाली|ज़ीरो|जीरो|ஆயிடுச்சு|తీరిపోయింది|ಮುಗಿದಿದೆ|തീർന്നു|संपल|સમાપ્ત|পুরো শেষ|শেষ|ସରିଗଲା",
+    re.IGNORECASE,
+)
 _NO_BEFORE = {"not", "no", "don't", "dont", "never"}  # English puts "no" before the number it turns down
 
 
@@ -284,13 +290,14 @@ DECLARATIONS = [
     ),
     _tool(
         "end_call",
-        "Hang up. Use it in the same reply as your thanks, once there is nothing more to talk about. After a "
-        "short pause the phone system says closing_line and hangs up, unless they speak again. "
+        "Hang up, once there is nothing more to talk about. The phone system says closing_line and hangs up, "
+        "unless they speak again. "
         "order_open: they asked for something that isn't placed, so read it back and ask, or if they don't "
         "want it, use note_outcome first.",
         closing_line={
             "type": "string",
-            "description": "The last thing they hear, in the language and script of the call. One or two short, "
+            "description": "The last thing they hear, in the language and script they are speaking now. Don't "
+            "repeat it in your words alongside end_call. One or two short, "
             "warm sentences: thank them if you haven't yet, say the order is placed if it is, and say that "
             "you are putting the phone down now.",
         },
@@ -386,8 +393,11 @@ class Toolbox:
 
     def _counted(self, units_left) -> bool:
         """Gemini once made up a count when he only said that he would have to look."""
-        if type(units_left) not in (int, float) or units_left == 0:  # "khatam ho gaya" has no number
+        if type(units_left) not in (int, float):
             return True
+        if units_left == 0:  # "khatam ho gaya" has no number, but "kaafi bacha hai" isn't 0 either
+            words = f"{self._words_before} {self._words}"
+            return _says_no(words) or bool(_FINISHED.search(words)) or 0 in _numbers_in(words)
         return _said_number(units_left, f"{self._words_before} {self._words}")
 
     def _are_his(self, quote: str) -> bool:

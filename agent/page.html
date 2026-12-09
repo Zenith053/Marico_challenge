@@ -786,7 +786,7 @@ function waitForHim(quiet = QUIET, nudges = 0) {
     return;
   }
   if (closing) {
-    quietTimer = setTimeout(() => leave(closing, "finished"), AFTER_GOODBYE);
+    quietTimer = setTimeout(() => leave(closing, "finished"), reply.text ? AFTER_GOODBYE : 0);  // at once if it said nothing else
     return;
   }
   const phrases = FILLERS[language] ?? FILLERS.English;

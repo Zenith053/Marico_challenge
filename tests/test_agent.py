@@ -533,3 +533,32 @@ def test_a_total_still_wrong_after_two_notes_is_cut(data):
     talk.start()
     assert talk.say("kitna hua?").text == "Order ho gaya. Aur kuch?"
     assert len(ai.seen) == 4
+
+
+def test_a_sentence_is_never_said_twice(data):
+    twice = "Nihar 500 ml के 4 piece लगा दिए। Honey चाहिए?"  # DeepSeek wrote it alongside the tool and again after
+    ai = ScriptedAI(speaks("Namaste"), uses("set_item", {"sku": "P018", "quantity": 4, "unit": "piece"}, twice), speaks(twice))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    assert talk.say("Nihar 500 ml 4 bhej do").text == twice
+
+
+def test_no_question_as_it_hangs_up(data):
+    bye = Answer("Order लग गया। एक नई चीज़ है, 1 piece रख लें?", [ToolRequest("e", "end_call", BYE)], [])
+    talk = Conversation(data, "R003", "test-call", ai=ScriptedAI(speaks("Namaste"), bye))
+    talk.start()
+    reply = talk.say("bas itna hi")
+    assert reply.text == "Order लग गया।" and reply.closing
+
+
+@pytest.mark.parametrize("words, units_left, status", [
+    ("500 ग्राम भी काफी बचा है", 0, "no_number"),  # DeepSeek saved this as 0
+    ("khatam ho gaya", 0, "ok"),
+    ("नहीं बचा एक भी", 0, "ok"),
+    ("zero hai", 0, "ok"),
+    ("abhi 0 hai", 0, "ok"),
+])
+def test_a_shelf_is_empty_only_if_he_says_so(tools, words, units_left, status):
+    tools.shopkeeper_spoke(words)
+    result = tools.run("update_shelf", {"sku": "P001", "units_left": units_left})
+    assert (result["status"] == "no_number") == (status == "no_number")

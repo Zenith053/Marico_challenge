@@ -68,6 +68,23 @@ def _without(text: str, wrong: list[str]) -> str:
     return " ".join(kept) if kept else text
 
 
+def _add(said: str, more: str) -> str:
+    """`more` after `said`, without any sentence that has already been said."""
+    sentences = [s for s in re.split(r"(?<=[.?!।])\s+", more.strip()) if s]
+    known = set(re.split(r"(?<=[.?!।])\s+", said))
+    fresh = []
+    for sentence in sentences:  # DeepSeek can write its reply alongside a tool and again after it
+        if sentence not in known:
+            fresh.append(sentence)
+            known.add(sentence)
+    return " ".join([said, *fresh]).strip()
+
+
+def _no_question(text: str) -> str:
+    """As it hangs up, a question would get no answer: DeepSeek once offered a new product there."""
+    return " ".join(s for s in re.split(r"(?<=[.?!।])\s+", text.strip()) if s and not s.endswith("?"))
+
+
 class CallEnded(Exception):
     """He hung up while the AI was still working on its reply."""
 
@@ -179,7 +196,7 @@ class Conversation:
                 text = self._checked(answer.text)
                 if text is None:
                     continue
-                reply.text = f"{reply.text} {self._less_ji(text)}".strip()
+                reply.text = _add(reply.text, self._less_ji(text))
                 return reply
             closing, all_ok = "", True
             for request in answer.requests:
@@ -201,15 +218,17 @@ class Conversation:
             # Its words along with tools are said only if they all went through, or they could say
             # "added" for something that wasn't. Otherwise it gets the results and replies again.
             if all_ok and not ready:
-                text = answer.text if closing else self._checked(answer.text)
+                text = _no_question(answer.text) if closing else self._checked(answer.text)
                 if text is None:
                     continue
-                reply.text = f"{reply.text} {self._less_ji(text)}".strip()
+                if closing:  # it can't check amounts again once the call is over
+                    text = _without(text, _wrong_amounts(text, self.call.known_amounts()))
+                reply.text = _add(reply.text, self._less_ji(text))
             if ready:
                 # It wrote its reply in advance, and everything went through, so we save a request.
                 text = self._less_ji(ready)
                 self._history.append({"type": "model_output", "content": [{"type": "text", "text": text}]})
-                reply.text = f"{reply.text} {text}".strip()
+                reply.text = _add(reply.text, text)
                 return reply
             if closing and all_ok:  # the goodbye has been said, so the AI needn't speak again
                 reply.closing = closing
