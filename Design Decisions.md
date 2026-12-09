@@ -85,3 +85,9 @@
 **Why not a trained model yet:** we tested linear models, decision trees and neural networks on 1,000 known cases, and none was meaningfully better than this simple rule. Our largest network memorised the data: it was off by 0.2 pieces on cases it had seen, but by 1.9 on new ones, against 1.8 for the rule. The limit is the data, not the model.
 
 **At scale:** every call records what we suggested, what he took and how it sold. Once there is enough real data, we train one model for all products, and switch only when it beats the rule on the same test.
+
+## 12. Any AI can be switched in with one setting
+
+**Decision:** every AI plugs into one interface. Gemini, Sarvam and DeepSeek can be swapped with a setting, and most other services need only one line.
+
+**Why:** free Gemini was often slow and sometimes overloaded, while Sarvam's own AI answered about 30 times faster in our test. Not being tied to one provider lets us choose on speed, cost and Indian-language quality, and keep a backup ready. Our order checks sit outside the AI, so they protect the order whichever AI is used.
