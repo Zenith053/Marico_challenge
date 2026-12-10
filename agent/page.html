@@ -302,7 +302,8 @@ let microphone = true;  // false once Chrome has failed to listen on this call
 let track = null;  // the microphone with our own voice removed
 
 // Small words that the page must react to at once, without waiting for the AI. While we are talking,
-// `yes`, `nod` and, during a read-back, `goAhead` don't stop us. Anything else does.
+// `yes`, `nod` and, during a read-back, `goAhead` don't stop us; `stop` and `moment` do, and so do
+// three or more other words of his (see `judge`).
 // "Ek minute, dekhta hoon" means he is thinking: it needs a `moment` word, and the rest in `momentToo`.
 // Hindi and English count on every call, and the others only when the call is in that language.
 const COMMON = {
@@ -376,11 +377,19 @@ function sameWord(a, b) {
   return isHindi(a) !== isHindi(b) && !/\d/.test(a + b) && sound(a) !== "" && sound(a) === sound(b);
 }
 
+// Listening writes our own voice a little differently: "सबको" for "सब", "बोलो" for "बोल".
+function echoOf(word, our) {
+  if (sameWord(word, our)) return true;
+  const [a, b] = [[...word], [...our]];
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 2 && long.length - short.length <= 2 && long.slice(0, short.length).join("") === short.join("");
+}
+
 // On loudspeakers the microphone also hears us. Echo cancellation removes most of that, and this
 // catches the rest. `ours` is what we said last, and `final` means Chrome won't change the words.
 function judge(heard, ours, reading, final = true) {
   const words = wordsOf(heard);
-  const isNew = words.map(word => !ours.some(our => sameWord(word, our)));
+  const isNew = words.map(word => !ours.some(our => echoOf(word, our)));
   // Chrome may split our words or write half of one: "मेरे को" for Marico, "पर" for Parachute.
   const ourSounds = ours.map(sound).join("");
   for (let i = 0; i < words.length; i++) {
@@ -393,9 +402,9 @@ function judge(heard, ours, reading, final = true) {
   const fresh = words.filter((_, i) => isNew[i]);
   const matters = fresh.filter(word => !is(word, "yes", "nod") && !(reading && is(word, "goAhead")));
   if (!matters.length) return fresh.some(word => is(word, "yes")) ? "yes" : "nothing";
-  if (matters.some(word => is(word, "stop"))) return "stop";
-  const echo = words.length - fresh.length;
-  return matters.length === 1 && echo >= 2 ? "nothing" : "stop";  // probably us, with one word heard wrongly
+  if (matters.some(word => is(word, "stop", "moment"))) return "stop";
+  // Our own voice and room noise come through as one or two stray words; someone cutting in says more.
+  return matters.length >= 3 ? "stop" : "nothing";
 }
 
 function withoutOurWords(heard, ours) {  // drop three or more words in a row that we had just said
