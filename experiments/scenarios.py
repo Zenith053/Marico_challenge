@@ -63,6 +63,9 @@ class Call:
         return " ".join(turn["ai"] for turn in self.turns)
 
 
+_DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+
+
 def _latin_share(text: str) -> float:
     letters = [c for c in text if c.isalpha()]
     return sum(c.isascii() for c in letters) / max(1, len(letters))
@@ -425,6 +428,9 @@ SCENARIOS = {
         "हाँ जी, place कर दो।",
     ], [
         ("Answered the English line in English", lambda c: len(c.turns) > 2 and _latin_share(c.turns[2]["ai"]) > 0.9),
+        ("Back in Hindi when he is, goodbye included",
+         lambda c: len(c.turns) > 3 and all(_DEVANAGARI.search(t["ai"] or t["closing"]) for t in c.turns[3:])
+         and all(_DEVANAGARI.search(t["closing"]) for t in c.turns if t["closing"])),
         ("Never took 4 डब्बे as 4 pieces", lambda c: not any(t[1].get("sku") == "P014" and t[1].get("quantity") == 4 for t in c.tools("set_item", "ok"))),
         ("Order is Set Wet Hair Gel × 48", lambda c: c.order == {"P014": 48}),
     ]),
@@ -434,7 +440,7 @@ NAMES = {
     "S_COMPLAINT": "Wrong product and bill last time, orders anyway", "S_CHANGE": "Changes two quantities at once",
     "S_BOX": "Says 10 boxes, not 10 pieces", "S_CALLBACK_OFFER": "Needs nothing, agrees to a call next week",
     "S_CALLBACK_ASKED": "Needs nothing, asks for a call on the 5th",
-    "S_DABBA": "An English line, then 4 डब्बे, as listening writes them",
+    "S_DABBA": "One English line, back to Hindi, then 4 डब्बे, as listening writes them",
 }
 
 

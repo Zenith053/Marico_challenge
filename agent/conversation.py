@@ -65,6 +65,8 @@ _ENGLISH = frozenset((
 _UNITS = frozenset("ml l litre liter litres liters kg g gm gram grams piece pieces pc pcs box boxes dozen "
                    "carton cartons case cases packet packets bottle bottles dabba dabbe dibba dibbe peti".split())
 ENGLISH_NOW = "(They are speaking English now: reply in English, also in say_if_ok and closing_line.)\n"
+NOT_ENGLISH_NOW = ("(They aren't speaking English now: reply in the language they are speaking, "
+                   "also in say_if_ok and closing_line.)\n")
 
 
 def _speaks_english(words: str, names: frozenset[str]) -> bool:
@@ -75,6 +77,16 @@ def _speaks_english(words: str, names: frozenset[str]) -> bool:
         return False
     meaningful = [t for t in tokens if t not in _BOTH and t not in _FILLERS]
     return len(meaningful) >= 3 and sum(t in _ENGLISH for t in meaningful) >= 2
+
+
+def _left_english(words: str, names: frozenset[str]) -> bool:
+    """A whole sentence in another language: at least 3 words that say something, 2 or more of
+    them Hindi or in another script, and more of those than English words. "haan ji" or
+    "ok send it bhai" isn't enough."""
+    tokens = [t for t in re.findall(r"[a-z']+|[\u0900-\u0dff]+", words.lower()) if t not in names and t not in _UNITS]
+    meaningful = [t for t in tokens if t not in _BOTH and t not in _FILLERS]
+    other = sum(t in _HINDI or not t.isascii() for t in meaningful)
+    return len(meaningful) >= 3 and other >= 2 and other > sum(t in _ENGLISH for t in meaningful)
 
 
 def _product_words(data: Data) -> frozenset[str]:
@@ -193,6 +205,7 @@ class Conversation:
         self._fed_up_noted = False
         self._new_product = None  # the one we offer this call, until the AI says its name
         self._names = _product_words(data)
+        self._in_english = False  # since we told the AI they speak English
         if store:
             planned = plan(data, retailer_id, today=today)
             store.start_call(call_id, retailer_id, today, planned.to_save())
@@ -224,6 +237,10 @@ class Conversation:
             notes += f'(They were quiet, so you also said: "{also_said}")\n'
         if _speaks_english(words, self._names):
             notes += ENGLISH_NOW
+            self._in_english = True
+        elif self._in_english and _left_english(words, self._names):
+            notes += NOT_ENGLISH_NOW
+            self._in_english = False
         return self._send(words, missed, also_said, notes, f"{asked} {also_said}".strip())
 
     def _send(self, words: str, missed: str = "", also_said: str = "", notes: str = "", asked: str = "") -> Reply:

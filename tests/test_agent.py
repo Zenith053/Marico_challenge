@@ -6,7 +6,7 @@ from types import SimpleNamespace as Fake
 import pytest
 
 from agent import gemini
-from agent.conversation import ENGLISH_NOW, MOST_ROUNDS, Conversation
+from agent.conversation import ENGLISH_NOW, MOST_ROUNDS, NOT_ENGLISH_NOW, Conversation
 from agent.ai import AIUnavailable, Answer, ToolRequest, said
 from agent.gemini import Gemini
 from agent.tools import DECLARATIONS, Toolbox
@@ -353,6 +353,30 @@ def test_he_is_told_to_be_answered_in_english_only_when_he_speaks_it(data, words
     talk.start()
     talk.say(words)
     assert ai.seen[1][-1]["content"][0]["text"] == (ENGLISH_NOW if english else "") + words
+
+
+ENGLISH = "uh no no thanks. I think I still have quite some stock left."
+
+
+@pytest.mark.parametrize("lines, notes", [
+    # from the voice test: one English line, then Hindi again
+    ([ENGLISH, "Set Wet Hair Gel के 4 डब्बे भेज दो।", "एक डब्बे में 12 आते हैं, तो 48 भेज दो।"],
+     [ENGLISH_NOW, NOT_ENGLISH_NOW, ""]),
+    ([ENGLISH, "haan theek hai, Parachute 10 bhej do"], [ENGLISH_NOW, NOT_ENGLISH_NOW]),
+    ([ENGLISH, "No, that's it. What's the total?"], [ENGLISH_NOW, ENGLISH_NOW]),
+    ([ENGLISH, "haan ji"], [ENGLISH_NOW, ""]),
+    ([ENGLISH, "ok send it bhai"], [ENGLISH_NOW, ""]),
+    ([ENGLISH, "ok thanks", "हाँ ठीक है, भेज दो"], [ENGLISH_NOW, "", NOT_ENGLISH_NOW]),
+    ([ENGLISH, "हाँ ठीक है, भेज दो", ENGLISH], [ENGLISH_NOW, NOT_ENGLISH_NOW, ENGLISH_NOW]),
+    (["haan bolo, do minute hai", "Parachute 500 ml ke 10 bhej do"], ["", ""]),
+])
+def test_he_is_told_when_he_stops_speaking_english(data, lines, notes):
+    ai = ScriptedAI(*[speaks("Achha")] * (len(lines) + 1))
+    talk = Conversation(data, "R003", "test-call", ai=ai)
+    talk.start()
+    for words in lines:
+        talk.say(words)
+    assert [seen[-1]["content"][0]["text"] for seen in ai.seen[1:]] == [n + w for n, w in zip(notes, lines)]
 
 
 def test_a_retry_keeps_what_was_done_and_does_not_repeat_it(data):
