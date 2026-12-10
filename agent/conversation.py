@@ -32,8 +32,9 @@ _FED_UP = re.compile(
 )
 
 # Is a sentence of his English? Listening writes Hindi in Devanagari, and a typed chat writes it in
-# English letters, so a sentence with any Hindi word in it isn't English. Words of both languages
-# ("to", "do", "is", "me", "the", "are") and words that say little ("ok", "yes", "thanks") don't count.
+# English letters, so a word in English letters is English unless it is one of these Hindi words.
+# Words of both languages ("to", "do", "is", "me", "the", "are") and words that say little ("ok",
+# "yes", "thanks") don't count.
 _HINDI = frozenset((
     "haan han haa ha haanji hanji nahi nahin nai nhi na mat kya kyu kyun kyon kaise kitna kitne kitni kab "
     "kahan kaun kuch koi hai hain hu hoon hun ho tha thi thay raha rahe rahi gaya gaye gayi gya hoga hogi "
@@ -70,13 +71,13 @@ NOT_ENGLISH_NOW = ("(They aren't speaking English now: reply in the language the
 
 
 def _speaks_english(words: str, names: frozenset[str]) -> bool:
-    """A sentence in English: no Hindi word, at least 3 words that say something, 2 of them common
-    English words. Product names, units and numbers aren't counted."""
+    """A sentence in English: at least 3 words that say something, more than 65% of them English.
+    Product names, units and numbers aren't counted. Listening can write a name in Hindi letters
+    ("lots of \u0928\u093f\u0939\u093e\u0930 left"), which then counts as one word that isn't English."""
     tokens = [t for t in re.findall(r"[a-z']+|[\u0900-\u0dff]+", words.lower()) if t not in names and t not in _UNITS]
-    if any(t in _HINDI or not t.isascii() for t in tokens):
-        return False
     meaningful = [t for t in tokens if t not in _BOTH and t not in _FILLERS]
-    return len(meaningful) >= 3 and sum(t in _ENGLISH for t in meaningful) >= 2
+    english = sum(t.isascii() and t not in _HINDI for t in meaningful)
+    return len(meaningful) >= 3 and english / len(meaningful) > 0.65
 
 
 def _left_english(words: str, names: frozenset[str]) -> bool:

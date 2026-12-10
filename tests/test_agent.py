@@ -335,6 +335,8 @@ def test_the_ai_is_told_what_he_may_not_have_heard(data):
     ("Yes, please place it.", True),
     ("Actually, can we continue in English? Also add 5 Saffola Honey please.", True),
     ("uh no no thanks. I think I still have quite some stock left.", True),
+    ("No thanks. Actually, I still have lots of निहार left.", True),  # from the voice test
+    ("same as last time bhej do", True),  # 4 of 5 words English
     ("ok thanks", False),
     ("yes yes ok", False),
     ("haan bolo, do minute hai", False),
@@ -342,10 +344,10 @@ def test_the_ai_is_told_what_he_may_not_have_heard(data):
     ("Honey to bhej do, is baar 5", False),
     ("thank you bhai", False),
     ("yes yes bhej do", False),
-    ("same as last time bhej do", False),
     ("haan please, total kitna hua?", False),
     ("sahi hai, place kar do aur confirm bhi", False),
     ("हाँ please भेज दो", False),
+    ("मुझे Saffola Honey चाहिए", False),
 ])
 def test_he_is_told_to_be_answered_in_english_only_when_he_speaks_it(data, words, english):
     ai = ScriptedAI(speaks("Namaste"), speaks("Achha"))
@@ -365,7 +367,7 @@ ENGLISH = "uh no no thanks. I think I still have quite some stock left."
     ([ENGLISH, "haan theek hai, Parachute 10 bhej do"], [ENGLISH_NOW, NOT_ENGLISH_NOW]),
     ([ENGLISH, "No, that's it. What's the total?"], [ENGLISH_NOW, ENGLISH_NOW]),
     ([ENGLISH, "haan ji"], [ENGLISH_NOW, ""]),
-    ([ENGLISH, "ok send it bhai"], [ENGLISH_NOW, ""]),
+    ([ENGLISH, "ok send it bhai"], [ENGLISH_NOW, ENGLISH_NOW]),  # 2 of 3 words English
     ([ENGLISH, "ok thanks", "हाँ ठीक है, भेज दो"], [ENGLISH_NOW, "", NOT_ENGLISH_NOW]),
     ([ENGLISH, "हाँ ठीक है, भेज दो", ENGLISH], [ENGLISH_NOW, NOT_ENGLISH_NOW, ENGLISH_NOW]),
     (["haan bolo, do minute hai", "Parachute 500 ml ke 10 bhej do"], ["", ""]),
