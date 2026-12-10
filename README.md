@@ -12,7 +12,9 @@ Built for Marico's *AI-Powered General Trade Tele-calling* challenge. All shops,
 | Largest scale tested | 10 lakh made-up shops: a call starts in 0.6 s |
 | Cost of a 3-minute call | about ₹3, of which the AI is ₹0.18 |
 
-Slides: [Solution](submission/Solution.pdf) · [Scalability](submission/Scalability.pdf)
+**Slides:**
+- Solution presentation (architecture, technology stack, integrations): [Google Drive](https://drive.google.com/file/d/1q2zlAQfH6QSE-S2uLLHyENw09Uge-gzm/view?usp=sharing) · [in this repo](submission/Solution.pdf)
+- Scalability approach (pilot to 5 lakh shops): [Google Drive](https://drive.google.com/file/d/1tILZQ5J44fKRbC3oMKfE4Rf1ocB-Ns_c/view?usp=sharing) · [in this repo](submission/Scalability.pdf)
 
 ## Try it in two minutes
 
